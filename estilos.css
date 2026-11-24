@@ -374,3 +374,25 @@ details.anio[open] > summary { margin-bottom: 4px; }
 .red.off { background: #fff3cd; }
 .red.mal { background: var(--mal-fondo); color: var(--mal); }
 .red .enlace { color: inherit; font-weight: 700; text-decoration: underline; background: none; border: 0; padding: 0; min-height: 0; cursor: pointer; }
+
+/* 18 · Lotes, mezcla, desarmar, corregir stock y archivos de pedidos (24-11-2026) */
+.tres-col { display: grid; grid-template-columns: 1fr; gap: 0 14px; }
+@media (min-width: 620px) { .tres-col { grid-template-columns: repeat(3, 1fr); } }
+.lote-num { display: inline-block; font: 700 15px/1.3 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: 1px; color: var(--petroleo);
+  background: #fff; border: 1px solid var(--borde); border-radius: 6px; padding: 1px 7px; }
+.uso .lote-hoy { flex-basis: 100%; font-size: 14px; color: var(--suave); }
+span.falta { color: var(--mal); font-weight: 700; }
+.pc-mezcla { background: #8a6d3b; }
+.t-mezcla { border-left-color: #8a6d3b !important; }
+.opciones.modo { margin-top: 0; }
+.lista-archivos { list-style: none; padding: 0; margin: 4px 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.lista-archivos li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border: 1px solid var(--borde); border-radius: 10px; background: #fff; }
+.lista-archivos li > :first-child { flex: 1 1 200px; font-weight: 700; color: var(--petroleo); text-align: left; word-break: break-word; }
+.caja-archivo.chico-archivo { display: inline-block; border-width: 1.5px; padding: 6px 14px; font-size: 14px; }
+.caja-archivo.chico-archivo input { display: none; }
+.archivos h3 { margin-bottom: 6px; }
+.archivos .nota { margin: 2px 0 8px; }
+.buscar-lote form { flex-wrap: nowrap; }
+.buscar-lote input { flex: 1; min-width: 0; font-size: 17px; letter-spacing: 1px; }
+.ficha-lote { margin-top: 10px; padding: 10px 12px; border-left: 4px solid var(--var, var(--miel)); background: var(--var-suave, #fff); border-radius: 10px; }
+.ficha-lote p { margin: 4px 0; }

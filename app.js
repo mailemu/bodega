@@ -13,7 +13,10 @@ const VARIEDADES = { ulmo: 'Ulmo', bosque_nativo: 'Bosque Nativo', quillay: 'Qui
 const CADENAS = { jumbo: 'Jumbo', santa_isabel: 'Santa Isabel', lider: 'Líder', tottus: 'Tottus' };
 const CDS = { el_penon: 'El Peñón', lo_aguirre: 'Lo Aguirre' };
 const DESTINOS = { mercado_libre: 'Mercado Libre', creado_en_chile: 'Creado en Chile', berni: 'Berni (web y otros)', cliente: 'Cliente', supermercado: 'Supermercado' };
-const TIPOS_OP = { envasar: 'Envasado', encajar: 'Encajado', desarmar: 'Caja desarmada', armar_pack: 'Pack armado', preparar: 'Pistoleado en pedido', retiro: 'Retiro', ajuste: 'Conteo o ajuste', anulacion: 'Deshecho' };
+const TIPOS_OP = { envasar: 'Envasado', encajar: 'Encajado', desarmar: 'Caja desarmada', armar_pack: 'Pack armado', preparar: 'Pistoleado en pedido', retiro: 'Retiro', ajuste: 'Conteo o ajuste', anulacion: 'Deshecho', mezcla: 'Mezcla de tambores' };
+// Lote = miel + n.º de tambor + día de envasado de ese tambor + mes y año de cosecha (ej.: 0152012026). Vence 2 años después del envasado.
+const DIGITO_MIEL = { ulmo: '0', bosque_nativo: '1', quillay: '2' };
+const MES_CORTO = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 // La app sugiere; quien sube la factura decide (Jumbo y Santa Isabel comparten RUT).
 const RUT_CADENA = {
   '76042014-K': { sugerida: 'lider', texto: 'RUT de Walmart: sugerencia Líder. Marca también el CD.' },
@@ -25,7 +28,7 @@ const TITULOS = { inicio: 'Bodega', envasar: 'Envasar', encajar: 'Encajar', pack
 
 const E = {
   usuaria: null, nombre: '', nombres: new Map(), productos: new Map(), codigos: new Map(), tambores: [],
-  log: [], logId: 0, pantalla: null, ctx: {}, volverA: null, factura: null, mult: 1, avisosVistos: new Set(), ultimoEncajable: null,
+  log: [], logId: 0, pantalla: null, ctx: {}, volverA: null, factura: null, avisosVistos: new Set(), ultimoEncajable: null,
 };
 
 const app = document.getElementById('app');
@@ -96,41 +99,8 @@ async function avisoPrimeraVez(clave, titulo, html) {
   return r.ok;
 }
 
-// Cantidad por lectura (×1, ×10, ×12 u otra): vale para la próxima lectura y después vuelve a ×1
-function htmlMultiplicador() {
-  return `<div class="mult" id="mult"></div>`;
-}
-function pintarMult() {
-  const m = $('#mult'); if (!m) return;
-  if (E.multEditando) { // "Otra": la cantidad se escribe ahí mismo
-    m.innerHTML = `<span>Cada lectura vale</span><input type="number" id="multOtra" min="1" max="500" inputmode="numeric" placeholder="¿Cuántos?" aria-label="Cantidad por lectura">
-      <button type="button" class="mini elegida" data-mult="ok">Listo</button><button type="button" class="mini" data-mult="cancelar">Cancelar</button>`;
-    const i = $('#multOtra'); i.focus();
-    i.onkeydown = (ev) => {
-      if (ev.key === 'Enter') { ev.preventDefault(); aplicarOtra(); }
-      if (ev.key === 'Escape') { E.multEditando = false; pintarMult(); enfocarScan(); }
-    };
-    return;
-  }
-  const fijo = [1, 10, 12].includes(E.mult);
-  m.innerHTML = `<span>Cada lectura vale</span>${[1, 10, 12].map((n) => `<button type="button" class="mini ${E.mult === n ? 'elegida' : ''}" data-mult="${n}">×${n}</button>`).join('')}
-    <button type="button" class="mini ${fijo ? '' : 'elegida'}" data-mult="otra">${fijo ? 'Otra' : '×' + E.mult}</button>
-    ${E.mult > 1 ? '<span class="chico">(solo la próxima lectura)</span>' : ''}`;
-}
+// Vuelve a poner el foco en el recuadro de la pistola
 const enfocarScan = () => { const s = $('#scan'); if (s) s.focus({ preventScroll: true }); };
-function aplicarOtra() {
-  const n = parseInt($('#multOtra')?.value, 10);
-  E.multEditando = false; E.mult = n >= 1 && n <= 500 ? n : 1; pintarMult(); enfocarScan();
-}
-function tomarMult() { const n = E.mult; if (n !== 1) { E.mult = 1; pintarMult(); } return n; }
-document.addEventListener('click', (ev) => {
-  const b = ev.target.closest('[data-mult]'); if (!b) return;
-  const v = b.dataset.mult;
-  if (v === 'otra') { E.multEditando = true; pintarMult(); return; }
-  if (v === 'ok') { aplicarOtra(); return; }
-  if (v === 'cancelar') { E.multEditando = false; pintarMult(); enfocarScan(); return; }
-  E.mult = Number(v); pintarMult(); enfocarScan();
-});
 
 function mensaje(e) {
   const m = e?.message || String(e);
@@ -144,10 +114,10 @@ function mensaje(e) {
 // Envasar, Encajar, Tambores, Conteo y Retiro manual se guardan en una cola en el aparato y se suben solos al volver la señal.
 // Lo demás (pedidos, facturas, armar pedidos) necesita internet.
 const SIN_RED_OK = new Set(['op_envasar', 'op_encajar', 'op_armar_pack', 'tambor_alta', 'tambor_abrir', 'tambor_cerrar', 'tambor_reabrir',
-  'tambor_corregir', 'tambor_anular', 'op_conteo', 'op_retiro_manual', 'op_anular']);
+  'tambor_corregir', 'tambor_anular', 'op_conteo', 'op_retiro_manual', 'op_anular', 'op_desarmar', 'op_mezcla']);
 const TEXTO_FN = { op_envasar: 'envasado', op_encajar: 'encajado', op_armar_pack: 'pack armado', tambor_alta: 'tambor registrado', tambor_abrir: 'tambor abierto',
   tambor_cerrar: 'tambor terminado', tambor_reabrir: 'tambor reabierto', tambor_corregir: 'tambor corregido', tambor_anular: 'tambor anulado',
-  op_conteo: 'conteo', op_retiro_manual: 'retiro manual', op_anular: 'deshacer' };
+  op_conteo: 'conteo', op_retiro_manual: 'retiro manual', op_anular: 'deshacer', op_desarmar: 'caja desarmada', op_mezcla: 'mezcla de tambores' };
 const esDeRed = (e) => /failed to fetch|networkerror|load failed|network request|fetch failed|err_internet/i.test((e && e.message) || String(e));
 const leerJSON = (k, def) => { try { const v = leer(k); return v ? JSON.parse(v) : def; } catch { return def; } };
 const Cola = {
@@ -190,10 +160,13 @@ function encolarSinRed(fn, args) {
   if (fn === 'op_conteo') r.cambios = (args.p_items || []).length;
   const c = Cola.leer(); c.push(it); Cola.escribir(c);
   if (fn === 'op_envasar') { const t = tamboresConCola(E.todosTambores || []).find((x) => x.id === args.p_tambor); if (t) r.tambor = t; }
+  if (fn === 'op_mezcla') { const ts = tamboresConCola(E.todosTambores || []); r.destino = ts.find((x) => x.id === args.p_destino); r.origen = ts.find((x) => x.id === args.p_origen); }
+  if (fn === 'op_retiro_manual') r.desarmes = [];
   if (navigator.onLine) setTimeout(sincronizar, 800);
   return r;
 }
 const tamborNuevoLocal = (it) => ({ id: it.tamborLocal, variedad: it.args.p_variedad, identificacion: it.args.p_identificacion || null,
+  numero: it.args.p_numero ?? null, cosecha_mes: it.args.p_cosecha_mes ?? null, cosecha_anio: it.args.p_cosecha_anio ?? null, dias_envasado: [], kg_mezcla: 0,
   kg_iniciales: Number(it.args.p_kg), kg_restantes: Number(it.args.p_kg), kg_envasados: 0, merma_kg: null,
   estado: it.args.p_abrir ? 'abierto' : 'sin_abrir', abierto_en: it.args.p_abrir ? it.fecha : null, cerrado_en: null, ingresado_en: it.fecha, local: true });
 // Tambores como los dejaría la cola: lo último leído con señal + lo que falta subir
@@ -206,11 +179,18 @@ function tamboresConCola(lista) {
     else if (it.fn === 'tambor_abrir' && t) Object.assign(t, { estado: 'abierto', abierto_en: it.fecha, local: true });
     else if (it.fn === 'tambor_cerrar' && t) Object.assign(t, { estado: 'cerrado', cerrado_en: it.fecha, merma_kg: t.kg_restantes, local: true });
     else if (it.fn === 'tambor_reabrir' && t) Object.assign(t, { estado: 'abierto', cerrado_en: null, merma_kg: null, local: true });
-    else if (it.fn === 'tambor_corregir' && t) Object.assign(t, { kg_iniciales: Number(a.p_kg), kg_restantes: Number(a.p_kg) - Number(t.kg_envasados), identificacion: a.p_identificacion || t.identificacion, local: true });
+    else if (it.fn === 'tambor_corregir' && t) Object.assign(t, { kg_iniciales: Number(a.p_kg), kg_restantes: Number(a.p_kg) - Number(t.kg_envasados) + Number(t.kg_mezcla || 0),
+      identificacion: a.p_identificacion || t.identificacion, numero: a.p_numero ?? t.numero, cosecha_mes: a.p_cosecha_mes ?? t.cosecha_mes, cosecha_anio: a.p_cosecha_anio ?? t.cosecha_anio, local: true });
     else if (it.fn === 'tambor_anular' && t) ts.splice(ts.indexOf(t), 1);
     else if (it.fn === 'op_envasar' && t) {
       const p = E.productos.get(a.p_producto); const kg = p ? (Number(a.p_sueltas) + Number(a.p_cajas) * (p.uds_por_caja || 0)) * p.gramos / 1000 : 0;
       t.kg_envasados = Number(t.kg_envasados) + kg; t.kg_restantes = Number(t.kg_restantes) - kg;
+      const hoy = claveDia(new Date(it.fecha)); t.dias_envasado = [...new Set([...(t.dias_envasado || []), hoy])].sort();
+    } else if (it.fn === 'op_mezcla') {
+      const d = de(a.p_destino); const o = de(a.p_origen); const kg = Number(a.p_kg);
+      if (d) Object.assign(d, { kg_restantes: Number(d.kg_restantes) + kg, kg_mezcla: Number(d.kg_mezcla || 0) + kg, local: true });
+      if (o) Object.assign(o, { kg_restantes: Number(o.kg_restantes) - kg, kg_mezcla: Number(o.kg_mezcla || 0) - kg, estado: o.estado === 'sin_abrir' ? 'abierto' : o.estado,
+        abierto_en: o.abierto_en || it.fecha, local: true });
     }
   });
   return ts;
@@ -227,7 +207,8 @@ async function sincronizar() {
     const mapa = mapaIds();
     for (let it = Cola.leer()[0]; it; it = Cola.leer()[0]) {
       const args = { ...it.args };
-      ['p_tambor', 'p_id', 'p_operacion'].forEach((k) => { if (args[k] < 0 && mapa[args[k]]) args[k] = mapa[args[k]]; });
+      if (it.fn === 'op_envasar' && !args.p_fecha) args.p_fecha = it.fecha; // la hora real del envasado, para que el lote cuadre
+      ['p_tambor', 'p_id', 'p_operacion', 'p_destino', 'p_origen'].forEach((k) => { if (args[k] < 0 && mapa[args[k]]) args[k] = mapa[args[k]]; });
       E.subiendo = it.op;
       try {
         const r = await rpcRed(it.fn, args);
@@ -236,6 +217,7 @@ async function sincronizar() {
           Object.keys(VARIEDADES).forEach((v) => { if (Number(leer('tambor_' + v)) === it.tamborLocal) guardar('tambor_' + v, r.tambor.id); });
         }
         if (r && r.operacion) mapa[it.op] = r.operacion;
+        if (r && r.desarmes && r.desarmes.length) mapa['des' + it.op] = r.desarmes; // cajas abiertas en un retiro manual: se deshacen con él
         guardar('mapa_ids', JSON.stringify(mapa)); subidos++;
       } catch (e) {
         if (esDeRed(e) || /jwt/i.test(e.message)) break; // sin señal todavía
@@ -316,7 +298,18 @@ function textoStock(p, sueltas, cajas) {
   if (!p.uds_por_caja) return plural(sueltas, 'balde', 'baldes');
   return plural(sueltas, 'unidad', 'unidades');
 }
-const nombreTambor = (t) => (t.identificacion ? t.identificacion : t.id < 0 ? 'Nuevo (por subir)' : `N.º ${t.id}`);
+const cosechaTxt = (t) => (t.cosecha_mes && t.cosecha_anio ? `${MES_CORTO[t.cosecha_mes - 1]} ${t.cosecha_anio}` : '');
+const nombreTambor = (t) => (t.numero ? `N.º ${t.numero}${cosechaTxt(t) ? ` · ${cosechaTxt(t)}` : ''}`
+  : t.identificacion ? t.identificacion : t.id < 0 ? 'Nuevo (por subir)' : `N.º ${t.id} (sin número)`);
+const tamborPorId = (id) => (E.todosTambores || []).find((t) => t.id === id) || (E.tambores || []).find((t) => t.id === id);
+// Lote del envasado de un tambor en un día ('AAAA-MM-DD'): el día N.º se cuenta entre los días en que se envasó de ese tambor
+function loteDe(t, dia) {
+  if (!t || !t.numero || !t.cosecha_mes || !t.cosecha_anio) return null;
+  const dias = [...new Set([...(t.dias_envasado || []), dia])].sort();
+  return `${DIGITO_MIEL[t.variedad]}${t.numero}${dias.indexOf(dia) + 1}${String(t.cosecha_mes).padStart(2, '0')}${t.cosecha_anio}`;
+}
+const loteHoy = (t) => loteDe(t, claveDia(new Date()));
+const htmlLote = (lote) => `<span class="lote-num">${esc(lote)}</span>`;
 // Palabra para las unidades sueltas de cada producto
 const unidadDe = (p) => (p.caja_controlada ? ['suelta', 'sueltas'] : p.id === 'pack' ? ['pack', 'packs'] : !p.uds_por_caja ? ['balde', 'baldes'] : ['unidad', 'unidades']);
 
@@ -441,9 +434,10 @@ function activarPistola(alLeer, alElegir = null, filtro = null) {
   enfocar(); pintarLog();
 }
 
-// extra.op = id de la operación (permite "Deshacer"); extra.alDeshacer = qué refrescar después
+// extra.op = id de la operación (permite "Deshacer"); extra.otras = operaciones que se deshacen junto con ella
+// (ej.: la caja que se abrió en un retiro manual); extra.alDeshacer = qué refrescar después
 function registrar(ok, texto, extra = {}) {
-  E.log.unshift({ id: ++E.logId, ok, texto, op: extra.op || null, alDeshacer: extra.alDeshacer || null, deshecho: false,
+  E.log.unshift({ id: ++E.logId, ok, texto, op: extra.op || null, otras: extra.otras || [], alDeshacer: extra.alDeshacer || null, deshecho: false,
     hora: new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }) });
   E.log = E.log.slice(0, 10);
   pitido(ok); pintarLog();
@@ -462,6 +456,8 @@ document.addEventListener('click', (ev) => {
   encolar(async () => {
     if (!(await confirmar(l.texto, { titulo: '¿Deshacer esto?', aceptar: 'Sí, deshacer' }))) return;
     await rpc('op_anular', { p_operacion: l.op, p_motivo: `Deshecho al momento por ${E.nombre}` });
+    const otras = l.otras.length || !(l.op < 0) ? l.otras : mapaIds()['des' + l.op] || []; // guardado sin señal y ya subido
+    for (const o of otras) await rpc('op_anular', { p_operacion: o, p_motivo: `Deshecho al momento por ${E.nombre}` });
     l.deshecho = true; pintarLog(); pitido(true); aviso('Listo, se deshizo.', 'ok');
     setTimeout(() => { E.log = E.log.filter((x) => x !== l); pintarLog(); }, 4000); // lo deshecho se ve un momento y se va
     if (l.alDeshacer) await l.alDeshacer();
@@ -534,7 +530,7 @@ function ir(p, ctx = {}, opts = {}) {
   E.sinGuardar = null; E.continuar = null;
   if (p === 'codigo' && !ctx.codigo) E.volverA = null; // entrada desde el menú: no volver a otra pantalla
   const desde = E.pantalla;
-  E.pantalla = p; E.ctx = { ...ctx }; E.log = []; E.mult = 1; E.multEditando = false; E.avisosVistos = new Set();
+  E.pantalla = p; E.ctx = { ...ctx }; E.log = []; E.avisosVistos = new Set();
   if (reemplazar) history.replaceState({ p, ctx, desde: history.state && history.state.desde }, '', '#' + p);
   else if (historial) history.pushState({ p, ctx, desde }, '', '#' + p);
   E.estado = history.state;
@@ -642,7 +638,7 @@ PANTALLAS.inicio = async () => {
   <div class="grupo">En la bodega</div>
   <div class="menu">
     <button class="grande" data-ir="envasar"><b>Envasar</b><span>Registra frascos y cajas que salen del tambor</span></button>
-    <button class="grande" data-ir="encajar"><b>Encajar</b><span>Cajas de 12, cajas de 10 y Pack Variedades 3 × 300 g</span></button>
+    <button class="grande" data-ir="encajar"><b>Encajar</b><span>Cajas de 12 y de 10, Pack 3 × 300 g, y desarmar cajas</span></button>
     <button class="grande" data-ir="pedidos"><b>Pedidos <span class="contador oculto" id="nPend"></span></b><span id="subPedidos">Armar los pendientes y marcar retirados</span></button>
     <button class="grande" data-ir="retiro"><b>Retiro manual</b><span>Alguien se llevó algo: se rebaja al tiro del stock</span></button>
   </div>
@@ -685,16 +681,19 @@ PANTALLAS.inicio = async () => {
 
 PANTALLAS.envasar = () => {
   E.ctx.borrador = []; E.ctx.activa = null;
-  app.innerHTML = guia('envasar_v3', [
-    'Revisa que cada variedad tenga su tambor en uso (abajo). Si no, ábrelo en <b>Tambores</b>.',
+  app.innerHTML = guia('envasar_v4', [
+    'Revisa que cada variedad tenga su tambor en uso (abajo). Si no, ábrelo en <b>Tambores</b>. En esa lista de abajo ves el <b>lote de hoy</b> de cada tambor: es el que va en la etiqueta de abajo del frasco.',
     'Pistolea el <b>frasco</b>: queda en la lista con cantidad 1. Si son más, cámbiala con <b>−</b> y <b>+</b> (o escribe el número) y toca <b>Listo</b>. Si pistoleas otro, sigue con el siguiente.',
     'Las <b>cajas</b> se pistolean una por una: cada lectura suma una caja.',
     'Lo que no tiene código (baldes): toca <b>Búsqueda manual</b>, escribe "balde" y elige la variedad.',
-    'Al terminar, toca <b>Guardar</b>: recién ahí se descuentan los kilos del tambor y se suma al stock. La <b>×</b> quita una línea antes de guardar.',
+    'Al terminar, toca <b>Guardar</b>: recién ahí se descuentan los kilos del tambor y se suma al stock. La <b>×</b> quita una línea antes de guardar. Guarda el mismo día que envasas, para que el lote cuadre.',
+    'Si le echas miel de otro tambor al que estás envasando, toca <b>Eché miel de otro tambor</b> (abajo).',
   ]) + `
   ${htmlPistola('Pistolea el frasco o la caja', '', htmlBorrador())}
   <h3>Tambores en uso</h3>
-  <div class="usos" id="usos"></div>`;
+  <div class="usos" id="usos"></div>
+  <button type="button" class="sec mini" id="btnMezcla">🔀 Eché miel de otro tambor</button>`;
+  $('#btnMezcla').onclick = () => encolar(mezclarTambores);
   pintarUsos();
   prepararBorrador({ continuar: 'Continuar envasando', guardar: guardarEnvasado, conPanel: true });
   activarPistola(leerEnvasar, async (p) => agregarEnvasado(p, 'suelta'));
@@ -709,6 +708,7 @@ function prepararBorrador({ continuar, guardar, conPanel = false }) {
   pintarBorrador();
 }
 const nombreUnidad = (l, n = l.n) => (l.unidad === 'caja' ? (n === 1 ? 'caja' : 'cajas') : l.unidad === 'pack' ? (n === 1 ? 'pack' : 'packs')
+  : l.unidad === 'desarmar' ? (n === 1 ? 'caja a desarmar' : 'cajas a desarmar')
   : l.p.uds_por_caja ? (n === 1 ? 'frasco' : 'frascos') : (n === 1 ? 'balde' : 'baldes'));
 function pintarBorrador() {
   const b = E.ctx.borrador || []; const op = E.ctx.opBorr || {};
@@ -806,8 +806,10 @@ function pintarUsos() {
     const t = tamborDe(v);
     if (!t) return `<div class="uso falta ${CLASE_VARIEDAD[v]}"><b>${nombre}</b><span class="texto">Sin tambor abierto · ${plural((E.cerrados || []).filter((x) => x.variedad === v).length, 'cerrado disponible', 'cerrados disponibles')}</span><button type="button" class="cambiar" data-ir="tambores">abrir uno</button></div>`;
     // Misma fila para todos (las barras quedan alineadas); si hay más de un tambor abierto, "cambiar" abre la lista
+    const lote = loteHoy(t);
     return `<div class="uso ${CLASE_VARIEDAD[v]}"><b>${nombre}</b><span class="texto">${esc(nombreTambor(t))} · <span class="kgbarra">quedan <strong>${num(t.kg_restantes)} kg</strong>${miniBarra(t)}</span></span>
-      ${abiertos.length > 1 ? `<button type="button" class="cambiar" data-cambiar="${v}">cambiar</button>` : ''}</div>`;
+      ${abiertos.length > 1 ? `<button type="button" class="cambiar" data-cambiar="${v}">cambiar</button>` : ''}
+      <span class="lote-hoy">${lote ? `Lote de hoy ${htmlLote(lote)}` : `<span class="falta">Sin lote: falta el número o la cosecha del tambor.</span> <a href="#" class="atajo" data-ir="tambores">Corregir en Tambores</a>`}</span></div>`;
   }).join('');
   s.querySelectorAll('[data-cambiar]').forEach((b) => { b.onclick = () => elegirTambor(b.dataset.cambiar); });
 }
@@ -820,6 +822,44 @@ async function elegirTambor(v) {
     alAceptar: (f) => f.querySelector('input[name="dlgTambor"]:checked')?.value });
   if (r.ok && r.valor) { guardar('tambor_' + v, r.valor); pintarUsos(); }
   enfocarScan();
+}
+
+// Mezcla: se echa miel de otro tambor (de la misma miel) al que se está envasando. Como en la sala no se pesa,
+// los kilos son una estimación (por defecto, la mitad de lo que le queda al otro). El lote sigue siendo el del tambor que se envasa.
+async function mezclarTambores() {
+  await cargarTambores();
+  const abiertos = E.tambores; const todos = [...E.tambores, ...(E.cerrados || [])];
+  if (!abiertos.length) throw new Error('No hay tambores abiertos: abre en Tambores el que estás envasando.');
+  const etq = (t) => `${VARIEDADES[t.variedad]} ${nombreTambor(t)} · quedan ${num(t.kg_restantes)} kg${t.estado === 'sin_abrir' ? ' (cerrado)' : ''}`;
+  const pr = dialogo({ titulo: 'Eché miel de otro tambor', aceptar: 'Registrar mezcla',
+    html: `<label>Tambor que estás envasando (recibe la miel)<select class="mz-dest">${abiertos.map((t) => `<option value="${t.id}">${esc(etq(t))}</option>`).join('')}</select></label>
+      <label>Tambor del que sacaste la miel<select class="mz-orig"></select></label>
+      <label>Kilos que echaste (aproximados)<input class="mz-kg" type="text" inputmode="decimal" autocomplete="off"></label>
+      <p class="chico">Si no sabes cuánto fue, deja la mitad. El lote sigue siendo el del tambor que estás envasando. La diferencia se verá en la merma del otro tambor cuando se termine.</p>`,
+    alAceptar: (d) => ({ destino: Number(d.querySelector('.mz-dest').value), origen: Number(d.querySelector('.mz-orig').value), kg: d.querySelector('.mz-kg').value }) });
+  const caja = [...document.querySelectorAll('.dialogo')].pop();
+  const sDest = caja.querySelector('.mz-dest'); const sOrig = caja.querySelector('.mz-orig'); const iKg = caja.querySelector('.mz-kg');
+  let kgEditado = false; iKg.oninput = () => { kgEditado = true; };
+  const ponerKg = () => { const o = todos.find((t) => t.id === Number(sOrig.value)); if (o && !kgEditado) iKg.value = String(Math.round(Number(o.kg_restantes) / 2 * 10) / 10).replace('.', ','); };
+  const pintarOrigen = () => {
+    const d = abiertos.find((t) => t.id === Number(sDest.value));
+    const ops = todos.filter((t) => t.id !== d.id && t.variedad === d.variedad && Number(t.kg_restantes) > 0);
+    sOrig.innerHTML = ops.length ? ops.map((t) => `<option value="${t.id}">${esc(etq(t))}</option>`).join('') : '<option value="">No hay otro tambor de esta miel</option>';
+    kgEditado = false; ponerKg();
+  };
+  sDest.onchange = pintarOrigen; sOrig.onchange = () => { kgEditado = false; ponerKg(); };
+  const v0 = tamborDe(abiertos[0].variedad); if (v0) sDest.value = String(v0.id);
+  pintarOrigen();
+  const r = await pr;
+  if (!r.ok) { enfocarScan(); return; }
+  const kg = Number(String(r.valor.kg).replace(',', '.'));
+  if (!r.valor.origen) throw new Error('No hay otro tambor de esa miel para mezclar.');
+  if (!(kg > 0)) throw new Error('Escribe los kilos aproximados (ej.: 140).');
+  const res = await rpc('op_mezcla', { p_destino: r.valor.destino, p_origen: r.valor.origen, p_kg: kg });
+  await cargarTambores(); pintarUsos();
+  const d = tamborPorId(r.valor.destino) || res.destino || {}; const o = tamborPorId(r.valor.origen) || res.origen || {};
+  registrar(true, `Mezcla: ~${num(kg)} kg del tambor ${nombreTambor(o)} al ${nombreTambor(d)}`, { op: res.operacion, alDeshacer: async () => { await cargarTambores(); pintarUsos(); } });
+  if (!$('#log')) { pitido(true); aviso(`Mezcla registrada: ~${num(kg)} kg del tambor ${nombreTambor(o)} al ${nombreTambor(d)}.`, 'ok'); }
 }
 
 async function envasar(p, sueltas, cajas) {
@@ -839,33 +879,57 @@ async function envasar(p, sueltas, cajas) {
 // Se pistolea la caja de 12 o la cajita del pack; las cajas de 10 (500 g y 1 kg) y cualquier caja sin etiqueta van en "Encajar sin pistolear".
 PANTALLAS.encajar = () => {
   const encajables = [...E.productos.values()].filter((p) => p.activo && (p.caja_controlada || p.id === 'pack'));
-  app.innerHTML = guia('encajar_v2', [
+  const conCaja = encajables.filter((p) => p.caja_controlada);
+  app.innerHTML = `<div class="opciones modo" id="modoEnc"><button type="button" data-modo="encajar" class="elegida">📦 Encajar</button><button type="button" data-modo="desarmar">🔓 Desarmar caja</button></div>
+  <p class="nota oculto" id="notaDesarmar">Para sacar frascos de una caja ya armada (un encargo o un pack regalo): pistolea la caja y toca <b>Guardar</b>. La caja se descuenta y sus frascos pasan a sueltos; después regístralos donde vayan (pedido, retiro manual o pack).</p>` + guia('encajar_v3', [
     '<b>Cajas de 12</b> (300 y 550 g): junta 12 frascos sueltos del mismo producto en su caja y pistolea el <b>código de la caja</b>, no el del frasco.',
     '<b>Packs 3 × 300 g</b>: arma la cajita con 1 frasco de Ulmo, 1 de Bosque Nativo y 1 de Quillay de 300 g y pistolea el <b>código de la cajita</b>.',
     '<b>Cajas de 10</b> (500 g y 1 kg) y cualquier caja sin código o sin etiqueta: usa el recuadro de abajo, <b>Encajar sin pistolear</b>. Elige el producto y toca <b>Añadir caja</b> una vez por cada caja.',
     'También puedes tocar <b>Búsqueda manual</b> y escribir el código o el nombre del producto (ej.: "ulmo 1kg", "pack"): las opciones aparecen mientras escribes.',
     'Lo que pistoleas queda en la lista; con <b>−</b> y <b>+</b> corriges la cantidad y la <b>×</b> quita una línea.',
     'Al terminar, toca <b>Guardar</b>: cada caja suma 1 caja al stock y descuenta sus frascos sueltos (12 o 10; el pack, 1 de cada variedad).',
+    '¿Vas a sacar frascos de una caja ya armada? Arriba elige <b>Desarmar caja</b> y pistolea la caja: al guardar, sus frascos pasan a sueltos.',
   ]) + htmlPistola('Pistolea la caja o la cajita del pack', '', htmlBorrador()) + `
-  <section class="tarjeta"><h3>Encajar sin pistolear</h3><p class="nota">Para cajas sin código o etiqueta.</p>
-    <div class="fila-botones"><select id="encProd" aria-label="Producto a encajar">${encajables.map((p) => `<option value="${p.id}" ${p.id === E.ultimoEncajable ? 'selected' : ''}>${esc(p.nombre)}${p.id === 'pack' ? '' : ` · caja de ${p.uds_por_caja}`}</option>`).join('')}</select>
+  <section class="tarjeta"><h3 id="titSinPist">Encajar sin pistolear</h3><p class="nota">Para cajas sin código o etiqueta.</p>
+    <div class="fila-botones"><select id="encProd" aria-label="Producto"></select>
     <button type="button" id="encManual">Añadir caja</button></div></section>`;
-  E.ctx.borrador = []; E.ctx.activa = null;
+  E.ctx.borrador = []; E.ctx.activa = null; E.ctx.modo = 'encajar';
+  const pintarSelect = () => {
+    const lista = E.ctx.modo === 'desarmar' ? conCaja : encajables;
+    $('#encProd').innerHTML = lista.map((p) => `<option value="${p.id}" ${p.id === E.ultimoEncajable ? 'selected' : ''}>${esc(p.nombre)}${p.id === 'pack' ? '' : ` · caja de ${p.uds_por_caja}`}</option>`).join('');
+  };
+  pintarSelect();
   prepararBorrador({ continuar: 'Continuar encajando', guardar: guardarEncajado });
+  // Encajar o desarmar: cambia lo que hace la pistola. Lo que ya está en la lista se guarda tal cual.
+  $('#modoEnc').querySelectorAll('[data-modo]').forEach((b) => {
+    b.onclick = () => {
+      E.ctx.modo = b.dataset.modo; const des = E.ctx.modo === 'desarmar';
+      $('#modoEnc').querySelectorAll('[data-modo]').forEach((x) => x.classList.toggle('elegida', x === b));
+      $('#notaDesarmar').classList.toggle('oculto', !des);
+      $('label[for="scan"]').textContent = des ? 'Pistolea la caja que vas a abrir' : 'Pistolea la caja o la cajita del pack';
+      $('#titSinPist').textContent = des ? 'Desarmar sin pistolear' : 'Encajar sin pistolear';
+      $('#encManual').textContent = des ? 'Desarmar caja' : 'Añadir caja';
+      pintarSelect(); enfocarScan();
+    };
+  });
   $('#encProd').onchange = () => { E.ultimoEncajable = $('#encProd').value; };
-  // Cada toque agrega una caja (se graban en orden, aunque se toque rápido)
-  $('#encManual').onclick = () => { const p = E.productos.get($('#encProd').value); E.ultimoEncajable = p.id; encolar(() => (p.id === 'pack' ? armarPack() : encajar(p))); };
   const porProducto = async (p) => {
+    if (E.ctx.modo === 'desarmar') {
+      if (!p.caja_controlada) throw new Error(`${p.nombre} no tiene caja para desarmar.`);
+      return agregarAlBorrador(p, 'desarmar');
+    }
     if (p.id === 'pack') return armarPack();
     if (p.caja_controlada) return encajar(p);
     throw new Error(`${p.nombre} no se encaja.`);
   };
+  // Cada toque agrega una caja (se graban en orden, aunque se toque rápido)
+  $('#encManual').onclick = () => { const p = E.productos.get($('#encProd').value); E.ultimoEncajable = p.id; encolar(() => porProducto(p)); };
   activarPistola(async (cod) => {
     const { p, tipo } = buscarCodigo(cod);
     if (p.id === 'pack' || tipo === 'caja') return porProducto(p);
-    if (p.caja_controlada) throw new Error(`${p.nombre}: ese es el código del frasco. Pistolea el de la caja${p.uds_por_caja === 10 ? ', o usa Encajar sin pistolear (abajo)' : ''}.`);
+    if (p.caja_controlada) throw new Error(`${p.nombre}: ese es el código del frasco. Pistolea el de la caja${p.uds_por_caja === 10 ? ', o usa el recuadro de abajo' : ''}.`);
     throw new Error(`${p.nombre} no se encaja.`);
-  }, porProducto, (p) => p.caja_controlada || p.id === 'pack');
+  }, porProducto, (p) => (E.ctx.modo === 'desarmar' ? p.caja_controlada : p.caja_controlada || p.id === 'pack'));
 };
 PANTALLAS.pack = () => PANTALLAS.encajar(); // enlaces antiguos
 
@@ -889,6 +953,11 @@ async function armarPack() {
   if (ok) agregarAlBorrador(E.productos.get('pack'), 'pack');
 }
 async function guardarEncajado(l) {
+  if (l.unidad === 'desarmar') {
+    const r = await rpc('op_desarmar', { p_producto: l.p.id, p_cajas: l.n });
+    avisosDe(r); registrar(true, `${l.p.nombre}: ${plural(l.n, 'caja desarmada', 'cajas desarmadas')} (+${l.n * l.p.uds_por_caja} frascos sueltos)`, { op: r.operacion });
+    return;
+  }
   const r = l.unidad === 'pack' ? await rpc('op_armar_pack', { p_cantidad: l.n }) : await rpc('op_encajar', { p_producto: l.p.id, p_cajas: l.n });
   avisosDe(r); registrar(true, `${l.p.nombre} +${plural(l.n, nombreUnidad(l, 1), nombreUnidad(l, 2))}`, { op: r.operacion });
 }
@@ -903,12 +972,16 @@ PANTALLAS.pedidos = async () => {
     'Cuando sale de la bodega, ábrelo en Por retirar y toca <b>Marcar retirado</b>: recién ahí se descuenta del stock.',
   ]) + `<div class="fila-botones"><button class="sec" data-ir="pedido">+ Nuevo pedido</button><button class="sec" data-ir="factura">+ Subir factura</button></div>
   <div id="lista"><p class="nota">Cargando…</p></div>`;
-  const data = await consulta(sb.from('v_pedidos').select('*').eq('estado', 'por_retirar').order('creado_en'));
+  const [data, archs] = await Promise.all([
+    consulta(sb.from('v_pedidos').select('*').eq('estado', 'por_retirar').order('creado_en')),
+    consulta(sb.from('pedido_archivos').select('pedido_id').is('quitado_en', null)).catch(() => []),
+  ]);
   const l = $('#lista'); if (!l) return;
+  const nArch = (id) => archs.filter((a) => a.pedido_id === id).length;
   const ficha = (p) => {
     const total = p.cajas + p.unidades; const prep = p.cajas_prep + p.unidades_prep;
     return `<button class="pedido ${p.completo ? 'listo' : ''}" data-ir="preparar" data-id="${p.id}">
-      <b>${esc(p.etiqueta)}</b>
+      <b>${esc(p.etiqueta)}${nArch(p.id) ? ` <span class="chico">📎 ${plural(nArch(p.id), 'archivo', 'archivos')}</span>` : ''}</b>
       <span>${resumenCant(p.cajas, p.unidades)}${p.nota ? ` · ${esc(p.nota)}` : ''}</span>
       <span class="chico">Cargado por ${esc(quien(p.creado_por))} el ${fecha(p.creado_en)}</span>
       <span class="progreso">${p.completo ? 'Armado: listo para retirar' : `Armado ${prep} de ${total}`}</span></button>`;
@@ -921,33 +994,141 @@ PANTALLAS.pedidos = async () => {
 };
 
 PANTALLAS.preparar = async ({ id }) => {
-  app.innerHTML = `<h2 id="titPed">Cargando…</h2><p id="resPed" class="nota"></p>` + guia('preparar_v2', [
-    'Para armar el pedido, pistolea cada caja o frasco a medida que lo juntas. La línea avanza y te avisa si sobra o no está en el pedido.',
-    'Si son varios iguales (ej.: 10 frascos de 1 kg), toca <b>×10</b> y pistolea uno solo. Si no tienes la pistola o algo no tiene código: <b>+1</b> o <b>Búsqueda manual</b>.',
-    'Si vas encajando frascos sueltos mientras armas, marca «Estoy armando cajas nuevas»: cada caja que pistoleas se encaja y se suma al pedido de una vez.',
-    'Con todo armado, el pedido pasa a «Por retirar».',
-    'Cuando sale de la bodega, toca <b>Marcar retirado</b> (solo se puede con el pedido armado).',
-  ]) + `${htmlPistola('Pistolea cada frasco o caja de este pedido', htmlMultiplicador(),
-      '<label class="check chico oculto" id="lblCajasNuevas"><input type="checkbox" id="cajasNuevas"> Estoy armando cajas nuevas con frascos sueltos: encajarlas al pistolearlas</label>')}
+  E.ctx.pend = null;
+  app.innerHTML = `<h2 id="titPed">Cargando…</h2><p id="resPed" class="nota"></p>
+  <section class="tarjeta archivos" id="archPed"></section>` + guia('preparar_v3', [
+    'Para armar el pedido, pistolea cada frasco o caja a medida que lo juntas. La línea avanza y te avisa si sobra o no está en el pedido.',
+    'El <b>frasco</b> entra con cantidad 1: si son más, cámbiala con <b>−</b> y <b>+</b> (o escribe el número) y toca <b>Listo</b>. Si pistoleas otro, el anterior se graba con su cantidad.',
+    'Las <b>cajas</b> se pistolean una por una: cada lectura es una caja.',
+    'Sin pistola o si algo no tiene código: <b>+1</b> en la tabla o <b>Búsqueda manual</b>.',
+    'Con todo armado, el pedido pasa a «Por retirar». Cuando sale de la bodega, toca <b>Marcar retirado</b>.',
+    'Arriba están los <b>archivos</b> del pedido (inbound, etiquetas): tócalos para descargarlos.',
+  ]) + `${htmlPistola('Pistolea cada frasco o caja de este pedido', '', '<div id="pend"></div>')}
   <section class="tarjeta"><h3>Lo que lleva el pedido</h3><div id="packsPed"></div><table class="tabla" id="lineas"></table></section>
   <div class="separador-retiro"><button type="button" class="grande ancho" id="btnRetirar"><b>Marcar retirado</b><span>Salió de la bodega: se descuenta del stock</span></button></div>
   <div class="fila-botones"><button type="button" class="sec mini oculto" id="btnEditarPed">Editar pedido</button><button type="button" class="sec mini oculto" id="btnCadena">Corregir cadena</button>
     <button type="button" class="peligro mini" id="btnAnularPed">Anular este pedido</button></div>`;
-  pintarMult();
-  activarPistola(async (cod) => { const { p, tipo } = buscarCodigo(cod); const n = tomarMult(); await preparar(id, p, tipo, false, n); },
+  E.sinGuardar = () => !!E.ctx.pend; E.continuar = 'Seguir armando';
+  activarPistola((cod) => leerPreparar(id, cod),
     async (p) => { // elegido por nombre: se usa la línea del pedido (unidades si las pide; si no, cajas)
       const ls = (E.ctx.lineas || []).filter((l) => l.producto_id === p.id);
       if (!ls.length) throw new Error(`${p.nombre} no está en este pedido`);
       const l = ls.find((x) => x.unidad === 'unidad') || ls[0];
-      await preparar(id, p, l.unidad, false, tomarMult());
+      await sumarAlPedido(id, p, l.unidad);
     }, (p) => (E.ctx.lineas || []).some((l) => l.producto_id === p.id));
-  $('#btnRetirar').onclick = () => encolar(() => retirar(id));
-  $('#cajasNuevas').onchange = (ev) => { E.ctx.cajasNuevas = ev.target.checked; enfocarScan(); };
+  $('#btnRetirar').onclick = () => encolar(async () => { await grabarPend(id); await retirar(id); });
   $('#btnAnularPed').onclick = () => encolar(() => anularPedido(id));
   $('#btnEditarPed').onclick = () => ir('pedido', { id });
   $('#btnCadena').onclick = () => encolar(() => corregirCadena(id));
-  await cargarPedido(id);
+  await cargarPedido(id); await pintarArchivosPedido(id);
 };
+
+// Igual que en Envasar: el frasco queda esperando su cantidad (− +, Listo) y se graba al tocar Listo o al pistolear otro.
+// Las cajas se graban al tiro, una por lectura. En el computador, un número + Enter en el recuadro fija la cantidad.
+async function leerPreparar(id, cod) {
+  if (E.ctx.pend && /^\d{1,3}$/.test(cod)) {
+    const n = Number(cod); if (n < 1 || n > 500) throw new Error('Escribe una cantidad entre 1 y 500.');
+    E.ctx.pend.n = n; await grabarPend(id); return;
+  }
+  const { p, tipo } = buscarCodigo(cod);
+  await sumarAlPedido(id, p, tipo === 'caja' ? 'caja' : 'unidad');
+}
+async function sumarAlPedido(id, p, unidad) {
+  const pend = E.ctx.pend;
+  const tieneLinea = (E.ctx.lineas || []).some((l) => l.producto_id === p.id && l.unidad === 'unidad');
+  if (unidad === 'unidad' && tieneLinea) {
+    if (pend && pend.p.id === p.id) { pend.n = Math.min(500, pend.n + 1); pitido(true); pintarPend(id); return; }
+    await grabarPend(id);
+    E.ctx.pend = { p, unidad, n: 1 }; pitido(true); pintarPend(id); return;
+  }
+  await grabarPend(id);
+  await preparar(id, p, unidad, false, 1);
+}
+async function grabarPend(id) {
+  const pend = E.ctx.pend; if (!pend) return;
+  E.ctx.pend = null; pintarPend(id);
+  await preparar(id, pend.p, pend.unidad, false, pend.n);
+}
+function pintarPend(id) {
+  const c = $('#pend'); if (!c) return;
+  const l = E.ctx.pend;
+  if (!l) { c.innerHTML = ''; return; }
+  const linea = (E.ctx.lineas || []).find((x) => x.producto_id === l.p.id && x.unidad === 'unidad');
+  c.innerHTML = `<div class="pendiente-cant ${CLASE_VARIEDAD[l.p.variedad] || ''}">
+    <div class="que"><b>${esc(l.p.nombre)}</b>${linea ? `<span class="chico">Faltan ${linea.faltan} en el pedido</span>` : ''}</div>
+    <div class="cant-caja"><span class="etq">Cantidad</span>
+      <div class="fila"><button type="button" class="sec paso" id="pMenos" aria-label="Uno menos">−</button>
+        <input id="cantPedPend" type="text" inputmode="numeric" autocomplete="off" value="${l.n}" aria-label="Cantidad">
+        <button type="button" class="sec paso" id="pMas" aria-label="Uno más">+</button>
+        <button type="button" id="okPedPend">Listo</button><button type="button" class="cruz" id="noPedPend" aria-label="Quitar">×</button></div></div></div>`;
+  const i = $('#cantPedPend');
+  const fijar = (n) => { if (Number.isInteger(n) && n >= 1 && n <= 500) { l.n = n; i.value = n; } };
+  $('#pMenos').onclick = () => fijar(l.n - 1);
+  $('#pMas').onclick = () => fijar(l.n + 1);
+  i.oninput = () => { const n = parseInt(i.value, 10); if (n >= 1 && n <= 500) fijar(n); };
+  i.onkeydown = (ev) => {
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault(); const v = i.value.trim();
+    if (v.length >= 6) { i.value = l.n; encolar(() => leerPreparar(id, v)); return; } // la pistola escribió aquí: es otro producto
+    const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 500) { aviso('Escribe una cantidad entre 1 y 500.', 'error'); return; }
+    fijar(n); encolar(() => grabarPend(id)); enfocarScan();
+  };
+  $('#okPedPend').onclick = () => { const n = parseInt(i.value, 10); if (n >= 1 && n <= 500) fijar(n); encolar(() => grabarPend(id)); enfocarScan(); };
+  $('#noPedPend').onclick = () => { E.ctx.pend = null; pintarPend(id); enfocarScan(); };
+}
+
+// ───────── Archivos del pedido (inbound, etiquetas, Excel…) ─────────
+// Se guardan en un espacio privado de la base: solo los abre quien entra con su cuenta de la bodega.
+const nombreSeguro = (n) => String(n || 'archivo').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '-').replace(/-+/g, '-').slice(-80);
+async function subirArchivosPedido(pedidoId, archivos) {
+  let n = 0;
+  for (const f of archivos) {
+    if (f.size > 25 * 1024 * 1024) throw new Error(`${f.name} pesa más de 25 MB.`);
+    const ruta = `${pedidoId}/${Date.now()}-${n}-${nombreSeguro(f.name)}`;
+    const { error } = await sb.storage.from('pedidos').upload(ruta, f, { contentType: f.type || 'application/octet-stream', upsert: false });
+    if (error) throw new Error(`No se pudo subir ${f.name}: ${mensaje(error)}`);
+    await rpc('pedido_archivo_agregar', { p_pedido: pedidoId, p_nombre: f.name, p_ruta: ruta, p_tipo: f.type || null, p_tamano: f.size });
+    n++;
+  }
+  return n;
+}
+const pesoTxt = (b) => (!b ? '' : b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${num(b / 1024 / 1024)} MB`);
+async function descargarArchivo(a) {
+  const { data, error } = await sb.storage.from('pedidos').createSignedUrl(a.ruta, 300, { download: a.nombre });
+  if (error) throw new Error(mensaje(error));
+  const link = document.createElement('a'); link.href = data.signedUrl; link.download = a.nombre; link.rel = 'noopener';
+  document.body.appendChild(link); link.click(); link.remove();
+}
+async function pintarArchivosPedido(id) {
+  const c = $('#archPed'); if (!c) return;
+  let lista = [];
+  try { lista = await consulta(sb.from('pedido_archivos').select('*').eq('pedido_id', id).is('quitado_en', null).order('subido_en')); } catch (e) { c.innerHTML = `<p class="nota">${esc(mensaje(e))}</p>`; return; }
+  if (E.pantalla !== 'preparar' || E.ctx.id !== id) return;
+  const abierto = !E.ctx.pedido || E.ctx.pedido.estado === 'por_retirar';
+  c.innerHTML = `<h3>📎 Archivos del pedido</h3>
+    ${lista.length ? `<ul class="lista-archivos">${lista.map((a) => `<li><button type="button" class="enlace" data-bajar="${a.id}">⬇ ${esc(a.nombre)}</button>
+      <span class="chico">${esc(pesoTxt(a.tamano))} · ${esc(quien(a.subido_por))} ${fecha(a.subido_en)}</span>
+      ${abierto ? `<button type="button" class="cruz" data-quitar-arch="${a.id}" aria-label="Quitar ${esc(a.nombre)}">×</button>` : ''}</li>`).join('')}</ul>`
+      : '<p class="nota">Este pedido no tiene archivos.</p>'}
+    ${abierto ? '<label class="caja-archivo chico-archivo">+ Agregar archivos (inbound, etiquetas, Excel…)<input type="file" id="archNuevo" multiple></label>' : ''}`;
+  c.querySelectorAll('[data-bajar]').forEach((b) => { b.onclick = () => encolar(() => descargarArchivo(lista.find((a) => a.id === Number(b.dataset.bajar)))); });
+  c.querySelectorAll('[data-quitar-arch]').forEach((b) => {
+    b.onclick = () => encolar(async () => {
+      const a = lista.find((x) => x.id === Number(b.dataset.quitarArch));
+      if (!(await confirmar(`${a.nombre} deja de estar en el pedido.`, { titulo: '¿Quitar este archivo?', aceptar: 'Sí, quitar' }))) return;
+      await rpc('pedido_archivo_quitar', { p_id: a.id });
+      await sb.storage.from('pedidos').remove([a.ruta]).catch(() => null);
+      pitido(true); aviso('Archivo quitado.', 'ok'); await pintarArchivosPedido(id);
+    });
+  });
+  const inp = $('#archNuevo');
+  if (inp) inp.onchange = () => encolar(async () => {
+    const fs = [...inp.files]; if (!fs.length) return;
+    aviso(`Subiendo ${plural(fs.length, 'archivo', 'archivos')}…`);
+    const n = await subirArchivosPedido(id, fs);
+    pitido(true); aviso(`${plural(n, 'archivo agregado', 'archivos agregados')} al pedido.`, 'ok'); await pintarArchivosPedido(id);
+  });
+}
 
 // Facturas: se corrige solo la cadena (y el CD en Líder); el resto viene del XML
 async function corregirCadena(id) {
@@ -985,8 +1166,6 @@ function pintarPedido() {
   $('#btnRetirar').classList.toggle('oculto', !abierto);
   $('#btnRetirar').disabled = !p.completo;
   $('#btnRetirar').querySelector('span').textContent = p.completo ? 'Salió de la bodega: se descuenta del stock' : 'Primero arma el pedido: pistolea (o busca a mano) todo lo que lleva';
-  // La opción de cajas nuevas solo se muestra si el pedido lleva cajas o packs por armar
-  $('#lblCajasNuevas').classList.toggle('oculto', !abierto || !ls.some((l) => l.faltan > 0 && (l.unidad === 'caja' || l.producto_id === 'pack')));
   $('#btnAnularPed').classList.toggle('oculto', !abierto);
   $('#btnEditarPed').classList.toggle('oculto', !abierto || p.tipo !== 'pedido');
   $('#btnCadena').classList.toggle('oculto', !abierto || p.destino !== 'supermercado');
@@ -1000,15 +1179,14 @@ function pintarPedido() {
      <td>${abierto && !tieneCodigo(l.producto_id, l.unidad) && l.faltan > 0 ? `<button type="button" class="mini" data-linea="${l.id}">+1</button>` : ''}</td></tr>`).join('');
   $('#lineas').querySelectorAll('[data-linea]').forEach((b) => {
     const l = ls.find((x) => x.id === Number(b.dataset.linea));
-    b.onclick = () => encolar(() => preparar(p.id, E.productos.get(l.producto_id), l.unidad, false, tomarMult()));
+    b.onclick = () => encolar(() => sumarAlPedido(p.id, E.productos.get(l.producto_id), l.unidad));
   });
 }
 
 async function preparar(id, p, unidad, desarmar = false, cantidad = 1) {
   let r;
   try {
-    const encajarAhora = !!E.ctx.cajasNuevas && (unidad === 'caja' || p.id === 'pack');
-    r = await rpc('op_preparar', { p_pedido: id, p_producto: p.id, p_unidad: unidad, p_cantidad: cantidad, p_desarmar: desarmar, p_encajar: encajarAhora });
+    r = await rpc('op_preparar', { p_pedido: id, p_producto: p.id, p_unidad: unidad, p_cantidad: cantidad, p_desarmar: desarmar, p_encajar: false });
   } catch (e) {
     if (e.codigo === 'FALTAN_SUELTAS' && !desarmar) {
       pitido(false);
@@ -1221,7 +1399,7 @@ function htmlReparto(reparto) {
 
 // Nuevo pedido, o edición de uno existente si viene { id }
 PANTALLAS.pedido = async ({ id } = {}) => {
-  E.ctx.np = { destino: null, cadena: null, cd: null, editar: id || null, reparto: null };
+  E.ctx.np = { destino: null, cadena: null, cd: null, editar: id || null, reparto: null, archivos: [] };
   const productos = [...E.productos.values()].filter((p) => p.activo && p.id !== 'pack').sort(ordenProductos);
   const filaProd = (p) => `<tr><td><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i>${esc(p.nombre)}</td>
       <td class="num">${p.caja_controlada ? `<input type="number" min="0" inputmode="numeric" data-np="${p.id}" data-unidad="caja" placeholder="cajas" aria-label="Cajas de ${esc(p.nombre)}">` : '<span class="chico">—</span>'}</td>
@@ -1233,14 +1411,19 @@ PANTALLAS.pedido = async ({ id } = {}) => {
     return `<div><h4>${etiqueta}</h4><table class="tabla compacta">${g === 300 ? filaPack(PACKS[0]) : ''}${mez.map(filaPack).join('')}
       ${una.length ? `<tr><th colspan="2" class="sub">Una variedad</th></tr>${una.map(filaPack).join('')}` : ''}</table></div>`;
   };
-  app.innerHTML = (id ? '<p class="aviso-inicio" id="npEditando">Cargando el pedido…</p>' : '') + guia('pedido_v3', [
+  app.innerHTML = (id ? '<p class="aviso-inicio" id="npEditando">Cargando el pedido…</p>' : '') + guia('pedido_v4', [
     'Elige a quién va el pedido.',
     'Para <b>Mercado Libre</b>, sube el PDF del envío a Full (el inbound): la app reconoce los productos y packs y los agrega.',
     'Para <b>Creado en Chile</b>, sube su Excel: la app suma lo de todas las tiendas y guarda cuánto va a cada una.',
     'También puedes escribir las cantidades en <b>Productos</b> y en <b>Packs</b>. Los packs se convierten solos en frascos y abajo ves el total. Las secciones se pueden cerrar sin perder lo escrito.',
+    'En <b>Archivos para la Pipa</b> agrega lo que ella tiene que descargar: inbound, etiquetas de códigos, de bultos, de frágil. El inbound y el Excel que subas arriba se agregan solos.',
     'Crear el pedido solo lo <b>carga</b>: queda pendiente en <b>Pedidos</b>, por armar, y su stock queda apartado.',
   ]) + `<section class="tarjeta"><h3>¿A quién va?</h3><div id="npDestino"></div></section>
   <div id="npArchivo"></div>
+  <section class="tarjeta archivos"><h3>📎 Archivos para la Pipa</h3>
+    <p class="nota">${id ? 'Los que agregues aquí se suman al guardar. Los que el pedido ya tiene se ven y se quitan dentro del pedido.' : 'Inbound, etiquetas de códigos, de bultos, frágil… La Pipa los descarga desde el pedido.'}</p>
+    <ul class="lista-archivos" id="npArchs"></ul>
+    <label class="caja-archivo chico-archivo">+ Agregar archivos<input type="file" id="npArchIn" multiple></label></section>
   <details class="tarjeta desplegable" id="secProd" open><summary><b>Productos</b> <span class="chico" id="sumProd"></span></summary>
     <table class="tabla compacta"><tr><th>Producto</th><th class="num">Cajas</th><th class="num">Unidades</th></tr>${productos.map(filaProd).join('')}</table></details>
   <details class="tarjeta desplegable" id="secPacks"><summary><b>Packs</b> <span class="chico" id="sumPacks"></span></summary>
@@ -1277,7 +1460,8 @@ PANTALLAS.pedido = async ({ id } = {}) => {
     $('#npCrear').innerHTML = '<b>Guardar cambios</b><span>El pedido sigue pendiente en Pedidos</span>';
     const t = $('#cab .titulo'); if (t) t.textContent = 'Editar pedido';
   }
-  pintarDestino(); pintarArchivo();
+  pintarDestino(); pintarArchivo(); pintarArchivosNuevos();
+  $('#npArchIn').onchange = (ev) => { agregarArchivosNuevos([...ev.target.files]); ev.target.value = ''; };
   app.querySelectorAll('[data-np], [data-pack]').forEach((i) => {
     i.oninput = actualizarResumenPedido;
     // Si la pistola escribe en una casilla de cantidad (13 números + Enter), es un producto: se devuelve el valor y se suma el pistoleado
@@ -1290,7 +1474,7 @@ PANTALLAS.pedido = async ({ id } = {}) => {
   });
   actualizarResumenPedido();
   // Aviso al salir si se escribió algo y no se creó (o guardó) el pedido
-  const foto = () => JSON.stringify([lineasPedido(), packsPedido(), ($('#npNota') || {}).value]);
+  const foto = () => JSON.stringify([lineasPedido(), packsPedido(), ($('#npNota') || {}).value, E.ctx.np.archivos.length]);
   const inicial = foto(); E.sinGuardar = () => !!$('#npCrear') && foto() !== inicial; E.continuar = 'Seguir con el pedido';
   $('#npCrear').onclick = () => encolar(id ? guardarEdicionPedido : crearPedido);
   const cl = await consulta(sb.from('v_clientes').select('*').order('ultimo', { ascending: false }).limit(200)).catch(() => []);
@@ -1305,6 +1489,26 @@ function sumarPistoleadoAlPedido(p, unidad) {
   if (p.id === 'pack') $('#secPacks').open = true; else $('#secProd').open = true;
   registrar(true, `${p.nombre} +1 ${unidad === 'caja' && p.caja_controlada ? 'caja' : p.id === 'pack' ? 'pack' : 'unidad'}`);
   actualizarResumenPedido();
+}
+
+// Archivos que se suben al crear o guardar el pedido (el mismo archivo no se agrega dos veces)
+function agregarArchivosNuevos(fs) {
+  const np = E.ctx.np;
+  fs.forEach((f) => { if (!np.archivos.some((x) => x.name === f.name && x.size === f.size)) np.archivos.push(f); });
+  pintarArchivosNuevos();
+}
+function pintarArchivosNuevos() {
+  const ul = $('#npArchs'); if (!ul) return;
+  const fs = E.ctx.np.archivos;
+  ul.innerHTML = fs.map((f, k) => `<li><span>📄 ${esc(f.name)}</span><span class="chico">${esc(pesoTxt(f.size))}</span>
+    <button type="button" class="cruz" data-quitar-np="${k}" aria-label="Quitar ${esc(f.name)}">×</button></li>`).join('');
+  ul.querySelectorAll('[data-quitar-np]').forEach((b) => { b.onclick = () => { fs.splice(Number(b.dataset.quitarNp), 1); pintarArchivosNuevos(); }; });
+}
+// Sube los archivos del pedido recién creado o editado; si falla, el pedido igual queda y se avisa
+async function subirArchivosDe(pedidoId) {
+  const fs = E.ctx.np.archivos; if (!fs.length) return;
+  try { const n = await subirArchivosPedido(pedidoId, fs); aviso(`${plural(n, 'archivo subido', 'archivos subidos')} al pedido.`, 'ok'); }
+  catch (e) { aviso(`El pedido quedó guardado, pero falló la subida de archivos: ${mensaje(e)} Súbelos desde el pedido.`, 'error'); }
 }
 
 // Suma una cantidad a un campo del pedido
@@ -1330,7 +1534,7 @@ function pintarArchivo() {
   $('#npFile').onchange = async (ev) => {
     const archivo = ev.target.files[0]; if (!archivo) return;
     const r = $('#npFileRes'); r.innerHTML = '<p class="nota">Leyendo el archivo…</p>';
-    try { if (ml) await mostrarInbound(archivo, r); else await mostrarExcelCech(archivo, r); }
+    try { if (ml) await mostrarInbound(archivo, r); else await mostrarExcelCech(archivo, r); agregarArchivosNuevos([archivo]); }
     catch (e) { r.innerHTML = `<p class="error">${esc(e.message || 'No se pudo leer el archivo.')}</p>`; }
     ev.target.value = '';
   };
@@ -1433,6 +1637,7 @@ async function crearPedido() {
     const pk = packsPedido(); if (pk.length) await rpc('pedido_packs', { p_pedido: r.pedido.id, p_packs: pk });
     const rp = repartoDe(np); if (rp.length) await rpc('pedido_reparto', { p_pedido: r.pedido.id, p_reparto: rp });
     pitido(true); aviso(`${r.pedido.etiqueta} creado: ${resumenCant(r.pedido.cajas, r.pedido.unidades)}`, 'ok');
+    await subirArchivosDe(r.pedido.id);
     E.sinGuardar = null; ir('preparar', { id: r.pedido.id }, { reemplazar: true });
   } catch (e) { $('#npCrear').disabled = false; throw e; }
 }
@@ -1447,6 +1652,7 @@ async function guardarEdicionPedido() {
     await rpc('pedido_packs', { p_pedido: np.editar, p_packs: packsPedido() });
     await rpc('pedido_reparto', { p_pedido: np.editar, p_reparto: repartoDe(np) });
     pitido(true); aviso(`${r.pedido.etiqueta} guardado: ${resumenCant(r.pedido.cajas, r.pedido.unidades)}`, 'ok');
+    await subirArchivosDe(np.editar);
     E.sinGuardar = null; volverAPantalla('preparar', { id: np.editar });
   } catch (e) { $('#npCrear').disabled = false; throw e; }
 }
@@ -1568,9 +1774,10 @@ function pintarFactura() {
 
 PANTALLAS.retiro = async () => {
   E.ctx.carro = [];
-  app.innerHTML = guia('retiro', [
+  app.innerHTML = guia('retiro_v2', [
     'Úsalo cuando alguien pasa a la sala y se lleva algo sin un pedido cargado.',
     'Pistolea cada frasco o caja que se lleva (sin código, con <b>Búsqueda manual</b>). En la lista puedes cambiar las cantidades.',
+    '¿Abrió una caja y se lleva solo algunos frascos? Pistolea la caja y, en su línea, toca <b>Solo algunos frascos</b>: escribe cuántos se lleva. El resto queda como frascos sueltos.',
     'Escribe quién lo retiró o para qué cliente y aprieta <b>Rebajar del stock</b>. ¿Te equivocaste? Toca <b>Deshacer</b>.',
   ]) + `${htmlPistola('Pistolea lo que se lleva')}
   <section class="tarjeta"><h3>Lo que se lleva</h3><div id="carro"></div></section>
@@ -1590,20 +1797,37 @@ PANTALLAS.retiro = async () => {
 };
 
 function sumarAlCarro(p, unidad) {
-  const c = E.ctx.carro; const l = c.find((x) => x.producto === p.id && x.unidad === unidad);
+  const c = E.ctx.carro; const l = c.find((x) => x.producto === p.id && x.unidad === unidad && !x.desarmar);
   if (l) l.cantidad += 1; else c.push({ producto: p.id, unidad, cantidad: 1 });
   pitido(true); pintarCarro();
 }
-const textoCarro = (c) => c.filter((l) => l.cantidad > 0).map((l) => `${l.cantidad} ${l.unidad === 'caja' ? (l.cantidad === 1 ? 'caja' : 'cajas') : ''} ${(E.productos.get(l.producto) || {}).nombre}`.replace(/\s+/g, ' ')).join(', ');
+// Una de las cajas se abre: se lleva solo algunos frascos y el resto queda suelto en la bodega
+async function abrirCajaDelCarro(k) {
+  const c = E.ctx.carro; const l = c[k]; const p = E.productos.get(l.producto);
+  const r = await dialogo({ titulo: `Abrir una caja de ${p.nombre}`, aceptar: 'Listo',
+    html: `<p>La caja trae ${p.uds_por_caja} frascos. ¿Cuántos se lleva?</p><input class="dlg-n" type="number" min="1" max="${p.uds_por_caja - 1}" inputmode="numeric" autocomplete="off">
+      <p class="chico">Los que quedan pasan a frascos sueltos en la bodega.</p>`,
+    alAceptar: (d) => parseInt(d.querySelector('.dlg-n').value, 10) });
+  if (!r.ok) { enfocarScan(); return; }
+  const n = r.valor;
+  if (!(n >= 1 && n < p.uds_por_caja)) throw new Error(`Escribe entre 1 y ${p.uds_por_caja - 1} frascos (si se lleva la caja entera, déjala como caja).`);
+  l.cantidad -= 1; if (l.cantidad <= 0) c.splice(k, 1);
+  const parcial = c.find((x) => x.producto === p.id && x.desarmar);
+  if (parcial) { parcial.cantidad += n; parcial.desarmar += 1; } else c.push({ producto: p.id, unidad: 'unidad', cantidad: n, desarmar: 1 });
+  pitido(true); pintarCarro(); enfocarScan();
+}
+const textoCarro = (c) => c.filter((l) => l.cantidad > 0).map((l) => `${l.cantidad} ${l.unidad === 'caja' ? (l.cantidad === 1 ? 'caja' : 'cajas') : ''} ${(E.productos.get(l.producto) || {}).nombre}${l.desarmar ? ` (abriendo ${plural(l.desarmar, 'caja', 'cajas')})` : ''}`.replace(/\s+/g, ' ')).join(', ');
 function pintarCarro() {
   const d = $('#carro'); if (!d) return;
   const c = E.ctx.carro;
   d.innerHTML = c.length ? `<table class="tabla compacta">${c.map((l, k) => { const p = E.productos.get(l.producto) || {};
     return `<tr><td><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i>${esc(p.nombre)}</td>
       <td class="num"><input type="number" min="0" inputmode="numeric" class="cant-carro" data-k="${k}" value="${l.cantidad}" aria-label="Cantidad de ${esc(p.nombre)}"></td>
-      <td>${l.unidad === 'caja' ? `cajas de ${p.uds_por_caja}` : unidadDe(p)[1].replace('sueltas', 'frascos')}</td>
+      <td>${l.unidad === 'caja' ? `cajas de ${p.uds_por_caja}<br><button type="button" class="enlace chico" data-abrir="${k}">Solo algunos frascos</button>`
+        : l.desarmar ? `frascos <span class="chico">(abre ${plural(l.desarmar, 'caja', 'cajas')}; el resto queda suelto)</span>` : unidadDe(p)[1].replace('sueltas', 'frascos')}</td>
       <td><button type="button" class="mini sec" data-quitar="${k}" aria-label="Quitar">×</button></td></tr>`; }).join('')}</table>`
     : '<p class="nota">Todavía no hay nada. Pistolea lo que se lleva.</p>';
+  d.querySelectorAll('[data-abrir]').forEach((b) => { b.onclick = () => encolar(() => abrirCajaDelCarro(Number(b.dataset.abrir))); });
   d.querySelectorAll('.cant-carro').forEach((i) => { i.oninput = () => { c[Number(i.dataset.k)].cantidad = Math.max(0, parseInt(i.value, 10) || 0); actualizarRetiro(); }; });
   d.querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => { c.splice(Number(b.dataset.quitar), 1); pintarCarro(); enfocarScan(); }; });
   actualizarRetiro();
@@ -1621,21 +1845,23 @@ async function guardarRetiroManual() {
   if (!(await confirmar(`${texto}.\nRetiró: ${quien}.`, { titulo: '¿Rebajar del stock?', aceptar: 'Sí, rebajar' }))) return;
   const r = await rpc('op_retiro_manual', { p_lineas: c, p_quien: quien, p_nota: nota || null });
   avisosDe(r);
-  registrar(true, `Retiro manual (${quien}): ${texto}`, { op: r.operacion });
+  registrar(true, `Retiro manual (${quien}): ${texto}`, { op: r.operacion, otras: r.desarmes || [] });
   E.ctx.carro = []; $('#retQuien').value = ''; $('#retNota').value = ''; pintarCarro(); enfocarScan();
 }
 
 // ───────── Stock ─────────
 
 PANTALLAS.stock = async () => {
-  app.innerHTML = guia('stock_v4', [
+  app.innerHTML = guia('stock_v5', [
     '<b>Disponibles en bodega</b>: lo que se puede vender, separado en frascos sueltos y cajas. No incluye lo que ya está en pedidos. Solo aparece lo que tiene stock.',
     '<b>Stock por retirar</b>: lo que ya tiene dueño, pedido por pedido: pendientes por armar y armados esperando retiro. Toca un pedido para abrirlo.',
     '<b>Tambores</b>: cuántos tambores cerrados (sin usar) hay de cada miel, y los abiertos.',
-    'Si algo sale en rojo (negativo), hay que revisarlo con un <b>Conteo de inventario</b>.',
-  ]) + `<div class="fila-botones"><button class="sec mini" id="refrescar">Actualizar</button><button class="sec mini" data-ir="conteo">Conteo de inventario</button></div>
+    '¿Un producto no cuadra (por ejemplo, se registró algo de más)? Toca <b>Corregir</b> en su fila, o el botón de arriba, y escribe lo que hay de verdad en la bodega. Para varios productos a la vez, usa el <b>Conteo de inventario</b>.',
+    'Si algo sale en rojo (negativo), hay que revisarlo.',
+  ]) + `<div class="fila-botones"><button class="sec mini" id="refrescar">Actualizar</button><button class="mini" id="btnCorregirStock">✎ Corregir stock</button><button class="sec mini" data-ir="conteo">Conteo de inventario</button></div>
   <div id="st"><p class="nota">Cargando…</p></div>`;
   $('#refrescar').onclick = () => ir('stock', {}, { historial: false });
+  $('#btnCorregirStock').onclick = () => encolar(() => corregirStock(null, E.ctx.stock || []));
   const [s, t, peds, lineas] = await Promise.all([
     consulta(sb.from('v_stock').select('*').eq('activo', true)),
     cargarTambores().then(() => [...E.tambores, ...E.cerrados]),
@@ -1643,9 +1869,10 @@ PANTALLAS.stock = async () => {
     consulta(sb.from('v_pedido_lineas').select('*').order('orden')),
   ]);
   const c = $('#st'); if (!c) return;
-  s.sort(ordenProductos);
+  s.sort(ordenProductos); E.ctx.stock = s;
   const punto = (p) => (p.variedad ? `<i class="punto ${CLASE_VARIEDAD[p.variedad]}"></i>` : '<i class="punto"></i>');
-  const fila = (p, n, uno, varios) => `<tr><td>${punto(p)}${esc(p.nombre)}</td><td class="num ${n < 0 ? 'neg' : ''}">${plural(n, uno, varios)}</td></tr>`;
+  const fila = (p, n, uno, varios) => `<tr><td>${punto(p)}${esc(p.nombre)}</td><td class="num ${n < 0 ? 'neg' : ''}">${plural(n, uno, varios)}</td>
+    <td class="acciones"><button type="button" class="enlace chico" data-corregir="${p.id}">Corregir</button></td></tr>`;
   // Solo lo que tiene stock (o un negativo que revisar)
   const sueltos = s.filter((x) => x.disp_sueltas).map((x) => { const [uno, varios] = x.caja_controlada ? ['frasco', 'frascos'] : unidadDe(x); return fila(x, x.disp_sueltas, uno, varios); }).join('');
   const cajas = s.filter((x) => x.caja_controlada && x.disp_cajas).map((x) => fila(x, x.disp_cajas, `caja de ${x.uds_por_caja}`, `cajas de ${x.uds_por_caja}`)).join('');
@@ -1661,7 +1888,46 @@ PANTALLAS.stock = async () => {
   <section class="tarjeta"><h3>Stock por retirar</h3>
     ${peds.length ? `<div class="lista">${peds.map(fichaPedido).join('')}</div>` : '<p class="nota">No hay pedidos pendientes ni por retirar.</p>'}</section>
   <section class="tarjeta"><h3>Tambores</h3>${htmlResumenTambores(t)}<p class="chico">${enlazar('Detalle de cada tambor en <b>Tambores</b>.')}</p></section>`;
+  c.querySelectorAll('[data-corregir]').forEach((b) => { b.onclick = () => encolar(() => corregirStock(b.dataset.corregir, s)); });
 };
+
+// Corregir el stock de un producto: se escribe lo que hay físicamente en la bodega (incluido lo apartado en pedidos)
+// y la app registra solo la diferencia, como un ajuste que se puede deshacer en el Historial.
+async function corregirStock(id, s) {
+  if (!s.length) throw new Error('Espera a que cargue el stock.');
+  const opciones = s.map((x) => `<option value="${x.id}" ${x.id === id ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('');
+  const pr = dialogo({ titulo: 'Corregir stock', aceptar: 'Guardar corrección',
+    html: `<label>Producto<select class="cs-prod">${opciones}</select></label>
+      <p class="chico cs-tiene"></p>
+      <div class="dos-col"><label class="cs-lbl-cajas">Cajas en la bodega<input class="cs-cajas" type="number" min="0" inputmode="numeric"></label>
+        <label><span class="cs-lbl-sueltas">Frascos sueltos en la bodega</span><input class="cs-sueltas" type="number" min="0" inputmode="numeric"></label></div>
+      <label>¿Por qué? <input class="cs-nota" autocomplete="off" placeholder="Ej.: se registraron de más"></label>
+      <p class="chico">Cuenta todo lo que hay físicamente, también lo apartado para pedidos que aún no retiran.</p>`,
+    alAceptar: (d) => ({ id: d.querySelector('.cs-prod').value, cajas: d.querySelector('.cs-cajas').value, sueltas: d.querySelector('.cs-sueltas').value, nota: d.querySelector('.cs-nota').value.trim() }) });
+  const caja = [...document.querySelectorAll('.dialogo')].pop();
+  const pintar = () => {
+    const x = s.find((y) => y.id === caja.querySelector('.cs-prod').value);
+    caja.querySelector('.cs-tiene').textContent = `La app tiene en la bodega: ${textoStock(x, x.sueltas, x.cajas)}${x.comp_sueltas || x.comp_cajas ? ' (incluye lo apartado en pedidos)' : ''}.`;
+    caja.querySelector('.cs-lbl-cajas').classList.toggle('oculto', !x.caja_controlada);
+    caja.querySelector('.cs-cajas').value = x.caja_controlada ? x.cajas : '';
+    caja.querySelector('.cs-sueltas').value = x.sueltas;
+    caja.querySelector('.cs-lbl-sueltas').textContent = x.caja_controlada ? 'Frascos sueltos en la bodega' : `${unidadDe(x)[1][0].toUpperCase()}${unidadDe(x)[1].slice(1)} en la bodega`;
+  };
+  caja.querySelector('.cs-prod').onchange = pintar; pintar();
+  const r = await pr; if (!r.ok) return;
+  const x = s.find((y) => y.id === r.valor.id);
+  const sueltas = parseInt(r.valor.sueltas, 10); const cajas = x.caja_controlada ? parseInt(r.valor.cajas, 10) : 0;
+  if (!(sueltas >= 0) || (x.caja_controlada && !(cajas >= 0))) throw new Error('Escribe cantidades de 0 o más.');
+  if (sueltas === x.sueltas && (!x.caja_controlada || cajas === x.cajas)) { aviso('No cambió nada: la cantidad es la misma que tiene la app.'); return; }
+  const nota = `Corrección de stock${r.valor.nota ? `: ${r.valor.nota}` : ''}`;
+  const res = await rpc('op_conteo', { p_items: [{ producto: x.id, sueltas, cajas: x.caja_controlada ? cajas : null }], p_nota: nota });
+  pitido(true);
+  aviso(`${x.nombre}: queda en ${textoStock(x, sueltas, cajas)}.`, 'ok', { texto: 'Deshacer', fn: () => encolar(async () => {
+    await rpc('op_anular', { p_operacion: res.operacion, p_motivo: `Corrección deshecha al momento por ${E.nombre}` });
+    aviso('Corrección deshecha.', 'ok'); if (E.pantalla === 'stock') ir('stock', {}, { historial: false });
+  }) });
+  ir('stock', {}, { historial: false });
+}
 
 // Cuántos tambores hay de cada miel: cerrados (sin usar, disponibles) y abiertos. Se usa en Stock y en Tambores.
 function htmlResumenTambores(t) {
@@ -1678,13 +1944,15 @@ function htmlResumenTambores(t) {
 // En la base: sin_abrir = cerrado, abierto = abierto, cerrado = usado.
 
 PANTALLAS.tambores = async () => {
-  app.innerHTML = guia('tambores_v2', [
+  app.innerHTML = guia('tambores_v3', [
     'Arriba ves cuántos tambores <b>cerrados</b> (sin usar) hay de cada miel: son los disponibles en bodega.',
-    '<b>Registrar tambores</b>: cuando llegan, anota el número o nombre, la miel y los kilos. Si llegan varios iguales, escribe cuántos. Quedan <b>cerrados</b> hasta que los abras.',
+    '<b>Registrar tambores</b>: cuando llegan, anota la miel, los kilos, el <b>número</b> del tambor y el <b>mes y año de cosecha</b> (con eso la app arma el lote). Si llegan varios, escribe cuántos y el número del primero: los demás siguen en orden. Quedan <b>cerrados</b> hasta que los abras.',
+    'La numeración parte de nuevo en 1 cada año de cosecha: el tambor 3 de 2026 y el 3 de 2027 son distintos.',
     '<b>Abrir</b>: cuando empiezas a envasar de él. Puede haber más de uno abierto por miel.',
     '<b>Terminar</b>: cuando se acaba. Pasa a <b>Usados</b>, con lo que se envasó de él.',
     'Los usados se ordenan por año: el año actual queda a la vista y los anteriores se abren al tocarlos.',
-    '¿Lo anotaste mal? Usa <b>Corregir</b> (kilos o nombre) o <b>Anular</b> (si se ingresó por error).',
+    '¿Lo anotaste mal? Usa <b>Corregir</b> (kilos, número, cosecha o nombre) o <b>Anular</b> (si se ingresó por error).',
+    'Si le echas miel de un tambor a otro, usa <b>Eché miel de otro tambor</b> (en los abiertos).',
   ]) + `<div id="resT"></div>
   <hr class="mini-sep">
   <div id="listaT"><p class="nota">Cargando…</p></div>
@@ -1696,7 +1964,13 @@ PANTALLAS.tambores = async () => {
       <label>Kilos de cada tambor<input name="kg" type="text" inputmode="decimal" autocomplete="off" required placeholder="Ej.: 300 o 287,5"></label>
       <label>¿Cuántos tambores?<input name="cuantos" type="number" min="1" max="50" inputmode="numeric" value="1"></label>
     </div>
-    <label>Número o nombre (opcional)<input name="ident" placeholder="Ej.: T-U4, o lo que diga el tambor"></label>
+    <div class="tres-col">
+      <label><span id="lblNumero">Número del tambor</span><input name="numero" type="number" min="1" max="999" inputmode="numeric" required placeholder="Ej.: 15"></label>
+      <label>Mes de cosecha<select name="mes" required><option value="">Elige…</option>${MESES.map((m, k) => `<option value="${k + 1}">${m}</option>`).join('')}</select></label>
+      <label>Año de cosecha<input name="anio" type="number" min="2000" max="2100" inputmode="numeric" required value="${new Date().getFullYear()}"></label>
+    </div>
+    <p class="chico" id="vistaLote"></p>
+    <label>Nombre o nota (opcional)<input name="ident" placeholder="Lo que diga el tambor, si quieres"></label>
     <label class="check" id="lblAbrir"><input type="checkbox" name="abrir"> Lo abro ahora (voy a envasar de él)</label>
     <div class="fila-botones"><button type="submit">Registrar</button><button type="button" class="sec" id="cancTambor">Cancelar</button></div>
   </form>
@@ -1704,13 +1978,27 @@ PANTALLAS.tambores = async () => {
   const f = $('#fTambor'); let variedad = null;
   const elegirVar = (v) => { variedad = v; f.querySelectorAll('[data-var]').forEach((b) => b.classList.toggle('elegida', b.dataset.var === v)); };
   f.querySelectorAll('[data-var]').forEach((b) => { b.onclick = () => elegirVar(b.dataset.var); });
-  const cerrarForm = () => { f.reset(); elegirVar(null); f.classList.add('oculto'); $('#btnNuevoT').classList.remove('oculto'); };
-  f.cuantos.oninput = () => { const varios = parseInt(f.cuantos.value, 10) > 1; $('#lblAbrir').classList.toggle('oculto', varios); if (varios) f.abrir.checked = false; };
+  const cerrarForm = () => { f.reset(); elegirVar(null); $('#vistaLote').textContent = ''; f.classList.add('oculto'); $('#btnNuevoT').classList.remove('oculto'); };
+  // Vista previa: números que van a quedar y lote base
+  const vista = () => {
+    const n = parseInt(f.numero.value, 10); const k = Math.max(1, parseInt(f.cuantos.value, 10) || 1); const mes = parseInt(f.mes.value, 10); const anio = parseInt(f.anio.value, 10);
+    $('#lblNumero').textContent = k > 1 ? 'Número del primero' : 'Número del tambor';
+    $('#vistaLote').textContent = n >= 1 ? `${k > 1 ? `Quedan los n.º ${n} a ${n + k - 1}` : `Queda el n.º ${n}`}${mes && anio ? ` de la cosecha ${MESES[mes - 1]} ${anio}` : ''}.`
+      + (variedad && n >= 1 && mes && anio ? ` Lote del primer día: ${DIGITO_MIEL[variedad]}${n}1${String(mes).padStart(2, '0')}${anio}.` : '') : '';
+  };
+  ['numero', 'mes', 'anio'].forEach((k) => { f[k].oninput = vista; f[k].onchange = vista; });
+  f.querySelectorAll('[data-var]').forEach((b) => b.addEventListener('click', vista));
+  f.cuantos.oninput = () => { const varios = parseInt(f.cuantos.value, 10) > 1; $('#lblAbrir').classList.toggle('oculto', varios); if (varios) f.abrir.checked = false; vista(); };
   $('#btnNuevoT').onclick = () => { f.classList.remove('oculto'); $('#btnNuevoT').classList.add('oculto'); f.kg.focus(); };
   $('#cancTambor').onclick = cerrarForm;
   f.onsubmit = (ev) => { ev.preventDefault(); encolar(async () => { if (await registrarTambores(f, variedad)) { cerrarForm(); await pintarTambores(); } }); };
   await pintarTambores();
 };
+
+// Nombre del tambor en las tablas: número y cosecha, el nombre libre si tiene, y los kilos recibidos o cedidos por mezcla
+const nombreCelda = (t) => `<b>${esc(nombreTambor(t))}</b>${t.numero && t.identificacion ? ` <span class="chico">${esc(t.identificacion)}</span>` : ''}`
+  + (Math.abs(Number(t.kg_mezcla || 0)) > 0.001 ? `<br><span class="chico">${Number(t.kg_mezcla) > 0 ? `recibió ~${num(t.kg_mezcla)} kg de otro tambor` : `cedió ~${num(-t.kg_mezcla)} kg a otro tambor`}</span>` : '')
+  + (!t.numero ? '<br><span class="chico falta">Sin número ni cosecha: toca Corregir para tener lote</span>' : '');
 
 async function pintarTambores() {
   await cargarTambores(); const lista = tamboresConCola(E.todosTambores);
@@ -1725,23 +2013,24 @@ async function pintarTambores() {
   // Abiertos en tabla, igual que cerrados y usados; una barrita muestra lo que queda
   const filaAbierto = (t) => {
     const pct = Math.max(0, Math.min(100, (Number(t.kg_restantes) / Number(t.kg_iniciales)) * 100));
-    return `<tr class="${CLASE_VARIEDAD[t.variedad]}"><td><b>${esc(nombreTambor(t))}</b>${t.local && (t.id > 0 || t.identificacion) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}</td><td>${miel(t)}</td>
+    return `<tr class="${CLASE_VARIEDAD[t.variedad]}"><td>${nombreCelda(t)}${t.local && (t.id > 0 || t.identificacion || t.numero) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}</td><td>${miel(t)}</td>
       <td class="num">${num(t.kg_restantes)} kg<span class="barrita"><i style="width:${pct}%"></i></span></td><td class="num">${num(t.kg_iniciales)} kg</td><td class="num">${num(t.kg_envasados)} kg</td>
       <td class="acciones">${btn(t, 'terminar', 'Terminar', '')}${btn(t, 'corregir', 'Corregir')}${btn(t, 'anular', 'Anular', 'peligro')}</td></tr>`;
   };
   c.innerHTML = `<section class="tarjeta"><h3>🟢 Abiertos <span class="chico">(en uso: ${abiertos.length})</span></h3>
+      ${abiertos.length ? '<p><button type="button" class="sec mini" id="btnMezclaT">🔀 Eché miel de otro tambor</button></p>' : ''}
       ${abiertos.length ? `<div class="tabla-scroll"><table class="tabla compacta tamb-tabla"><tr><th>Tambor</th><th>Miel</th><th class="num">Quedan</th><th class="num">Peso</th><th class="num">Envasado</th><th></th></tr>
         ${abiertos.map(filaAbierto).join('')}</table></div>` : '<p class="nota">No hay tambores abiertos.</p>'}</section>
     <section class="tarjeta"><h3>🔒 Cerrados <span class="chico">(sin usar, disponibles en bodega: ${cerrados.length})</span></h3>
       ${cerrados.length ? `<div class="tabla-scroll"><table class="tabla compacta tamb-tabla"><tr><th>Tambor</th><th>Miel</th><th class="num">Peso</th><th></th></tr>
-        ${cerrados.map((t) => `<tr class="${CLASE_VARIEDAD[t.variedad]}"><td><b>${esc(nombreTambor(t))}</b>${t.local && (t.id > 0 || t.identificacion) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}</td><td>${miel(t)}</td><td class="num">${num(t.kg_iniciales)} kg</td>
+        ${cerrados.map((t) => `<tr class="${CLASE_VARIEDAD[t.variedad]}"><td>${nombreCelda(t)}${t.local && (t.id > 0 || t.identificacion || t.numero) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}</td><td>${miel(t)}</td><td class="num">${num(t.kg_iniciales)} kg</td>
           <td class="acciones">${btn(t, 'abrir', 'Abrir', '')}${btn(t, 'corregir', 'Corregir')}${btn(t, 'anular', 'Anular', 'peligro')}</td></tr>`).join('')}</table></div>`
       : '<p class="nota">No hay tambores cerrados.</p>'}</section>`;
   // Usados agrupados por el año en que se terminaron; el año más reciente queda abierto
   const anio = (t) => new Date(t.cerrado_en || t.abierto_en || t.ingresado_en).getFullYear();
   const anios = [...new Set(usados.map(anio))].sort((a, b) => b - a);
   const tablaUsados = (ts) => `<div class="tabla-scroll"><table class="tabla compacta tamb-tabla"><tr><th>Tambor</th><th>Miel</th><th class="num">Peso</th><th class="num">Envasado</th><th class="num">Merma</th><th></th></tr>
-    ${ts.map((t) => `<tr class="${CLASE_VARIEDAD[t.variedad]}"><td><b>${esc(nombreTambor(t))}</b>${t.local && (t.id > 0 || t.identificacion) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}</td><td>${miel(t)}</td><td class="num">${num(t.kg_iniciales)} kg</td>
+    ${ts.map((t) => `<tr class="${CLASE_VARIEDAD[t.variedad]}"><td>${nombreCelda(t)}${t.local && (t.id > 0 || t.identificacion || t.numero) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}</td><td>${miel(t)}</td><td class="num">${num(t.kg_iniciales)} kg</td>
       <td class="num">${num(t.kg_envasados)} kg</td><td class="num">${num(t.merma_kg)} kg</td>
       <td class="acciones">${btn(t, 'reabrir', 'Reabrir')}${btn(t, 'corregir', 'Corregir')}</td></tr>`).join('')}</table></div>`;
   $('#usadosT').innerHTML = `<section class="tarjeta"><h3>✔️ Usados <span class="chico">(terminados: ${usados.length})</span></h3>
@@ -1749,6 +2038,7 @@ async function pintarTambores() {
         return `<details class="anio" ${k === 0 ? 'open' : ''}><summary><b>${y}</b> <span class="chico">· ${plural(ts.length, 'tambor', 'tambores')} · ${num(ts.reduce((a, t) => a + Number(t.kg_envasados), 0))} kg envasados</span></summary>${tablaUsados(ts)}</details>`; }).join('')
       : '<p class="nota">Todavía no hay tambores usados.</p>'}</section>`;
   app.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => encolar(() => accionTambor(b.dataset.accion, Number(b.dataset.t), lista)); });
+  const bm = $('#btnMezclaT'); if (bm) bm.onclick = () => encolar(async () => { await mezclarTambores(); await pintarTambores(); });
 }
 
 // Si al abrir un tambor ya hay otros abiertos de la misma miel, pregunta si se terminaron
@@ -1767,18 +2057,27 @@ async function registrarTambores(f, v) {
   if (!v) throw new Error('Elige la miel');
   if (!(kg > 0)) throw new Error('Escribe los kilos del tambor');
   if (cuantos > 50) throw new Error('Máximo 50 tambores de una vez');
+  const numero = parseInt(f.numero.value, 10); const mes = parseInt(f.mes.value, 10); const anio = parseInt(f.anio.value, 10);
+  if (!(numero >= 1 && numero + cuantos - 1 <= 999)) throw new Error('Escribe el número del tambor (de 1 a 999).');
+  if (!(mes >= 1 && mes <= 12)) throw new Error('Elige el mes de cosecha.');
+  if (!(anio >= 2000 && anio <= 2100)) throw new Error('Escribe el año de cosecha (ej.: 2026).');
+  // Sin repetir números de la misma miel y cosecha (la base también lo revisa)
+  const usados = tamboresConCola(E.todosTambores || []).filter((t) => t.variedad === v && Number(t.cosecha_anio) === anio).map((t) => Number(t.numero));
+  const choca = Array.from({ length: cuantos }, (_, k) => numero + k).filter((n) => usados.includes(n));
+  if (choca.length) throw new Error(`Ya hay ${choca.length === 1 ? 'un tambor' : 'tambores'} de ${VARIEDADES[v]} con el n.º ${choca.join(', ')} de la cosecha ${anio}.`);
   const abrir = cuantos === 1 && f.abrir.checked;
   if (abrir) await terminarOtrosAbiertos(E.tambores.filter((t) => t.variedad === v), v);
   const ident = f.ident.value.trim();
   let ultimo = null;
-  for (let k = 1; k <= cuantos; k++) {
-    const r = await rpc('tambor_alta', { p_variedad: v, p_kg: kg, p_identificacion: ident ? (cuantos > 1 ? `${ident}-${k}` : ident) : null, p_abrir: abrir });
+  for (let k = 0; k < cuantos; k++) {
+    const r = await rpc('tambor_alta', { p_variedad: v, p_kg: kg, p_identificacion: ident || null, p_abrir: abrir,
+      p_numero: numero + k, p_cosecha_mes: mes, p_cosecha_anio: anio });
     ultimo = r.tambor;
   }
   if (abrir) guardar('tambor_' + v, ultimo.id);
   await cargarTambores();
   pitido(true);
-  aviso(cuantos > 1 ? `${cuantos} tambores de ${VARIEDADES[v]} registrados (${num(kg)} kg cada uno), cerrados.`
+  aviso(cuantos > 1 ? `${cuantos} tambores de ${VARIEDADES[v]} registrados (n.º ${numero} a ${numero + cuantos - 1}, ${num(kg)} kg cada uno), cerrados.`
     : `Tambor ${nombreTambor(ultimo)} de ${VARIEDADES[v]} registrado (${num(kg)} kg)${abrir ? ' y abierto' : ', cerrado'}.`, 'ok');
   return true;
 }
@@ -1798,13 +2097,20 @@ async function accionTambor(accion, id, lista) {
   } else if (accion === 'corregir') {
     const r = await dialogo({ titulo: `Corregir tambor ${nombre}`, aceptar: 'Guardar',
       html: `<label>Kilos correctos (los que traía al registrarlo)<input class="dlg-kg" type="text" inputmode="decimal" value="${esc(String(t.kg_iniciales).replace('.', ','))}"></label>
-        <label>Número o nombre<input class="dlg-ident" value="${esc(t.identificacion || '')}" placeholder="Sin nombre (N.º ${t.id})"></label>`,
-      alAceptar: (d) => ({ kg: d.querySelector('.dlg-kg').value, ident: d.querySelector('.dlg-ident').value.trim() }) });
+        <div class="tres-col"><label>Número<input class="dlg-num" type="number" min="1" max="999" inputmode="numeric" value="${t.numero || ''}"></label>
+          <label>Mes de cosecha<select class="dlg-mes"><option value="">—</option>${MESES.map((m, k) => `<option value="${k + 1}" ${Number(t.cosecha_mes) === k + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
+          <label>Año de cosecha<input class="dlg-anio" type="number" min="2000" max="2100" inputmode="numeric" value="${t.cosecha_anio || ''}"></label></div>
+        <label>Nombre o nota (opcional)<input class="dlg-ident" value="${esc(t.identificacion || '')}"></label>
+        <p class="chico">El número y la cosecha forman el lote. Si los cambias, los lotes de lo ya envasado de este tambor cambian también.</p>`,
+      alAceptar: (d) => ({ kg: d.querySelector('.dlg-kg').value, ident: d.querySelector('.dlg-ident').value.trim(),
+        numero: parseInt(d.querySelector('.dlg-num').value, 10) || null, mes: parseInt(d.querySelector('.dlg-mes').value, 10) || null, anio: parseInt(d.querySelector('.dlg-anio').value, 10) || null }) });
     if (!r.ok) return;
     const kgN = Number(String(r.valor.kg).replace(',', '.'));
     if (!(kgN > 0)) throw new Error('Escribe los kilos del tambor (solo números, ej.: 287,5)');
+    if (r.valor.numero !== null && !(r.valor.numero >= 1 && r.valor.numero <= 999)) throw new Error('El número del tambor va de 1 a 999.');
+    if (r.valor.anio !== null && !(r.valor.anio >= 2000 && r.valor.anio <= 2100)) throw new Error('Escribe el año de cosecha (ej.: 2026).');
     if (kgN < Number(t.kg_envasados) && !(await confirmar(`De este tambor ya se envasaron ${num(t.kg_envasados)} kg, más que ${num(kgN)} kg: quedaría en negativo.`, { titulo: '¿Corregir igual?', aceptar: 'Sí, corregir' }))) return;
-    await rpc('tambor_corregir', { p_id: id, p_kg: kgN, p_identificacion: r.valor.ident });
+    await rpc('tambor_corregir', { p_id: id, p_kg: kgN, p_identificacion: r.valor.ident, p_numero: r.valor.numero, p_cosecha_mes: r.valor.mes, p_cosecha_anio: r.valor.anio });
   } else if (accion === 'anular') {
     if (!(await confirmar('Úsalo si se registró por error (por ejemplo, dos veces). Deja de contar en la bodega.', { titulo: `¿Anular el tambor ${nombre}?`, aceptar: 'Sí, anular' }))) return;
     await rpc('tambor_anular', { p_id: id, p_motivo: `Anulado por ${E.nombre}` });
@@ -1820,9 +2126,9 @@ const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', '
 const ddmm = (d) => d.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit' });
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
 const TIPOS_VERBO = { envasar: 'Envasado', encajar: 'Encajado', desarmar: 'Cajas desarmadas', armar_pack: 'Packs armados', preparar: 'Armado de pedido',
-  retiro: 'Retiro', ajuste: 'Conteo o ajuste', anulacion: 'Deshecho' };
-const ORDEN_TIPOS = ['envasar', 'encajar', 'armar_pack', 'desarmar', 'preparar', 'retiro', 'ajuste'];
-const ICONOS = { envasar: '🫙', encajar: '📦', desarmar: '🔓', armar_pack: '🎁', preparar: '🧾', retiro: '🚚', ajuste: '📋', anulacion: '↩️' };
+  retiro: 'Retiro', ajuste: 'Conteo o ajuste', anulacion: 'Deshecho', mezcla: 'Mezcla de tambores' };
+const ORDEN_TIPOS = ['envasar', 'mezcla', 'encajar', 'armar_pack', 'desarmar', 'preparar', 'retiro', 'ajuste'];
+const ICONOS = { envasar: '🫙', encajar: '📦', desarmar: '🔓', armar_pack: '🎁', preparar: '🧾', retiro: '🚚', ajuste: '📋', anulacion: '↩️', mezcla: '🔀' };
 
 // El historial abre en el calendario del mes: cada día muestra los kilos envasados y si hubo registros.
 // Abajo, los kilos envasados del mes (para las comisiones). Al tocar un día se ve su detalle.
@@ -1831,12 +2137,16 @@ const claveDia = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
 
 PANTALLAS.historial = async () => {
   E.ctx.mes = E.ctx.mes || 0; // 0 = este mes, 1 = el anterior…
-  app.innerHTML = guia('historial_v3', [
+  app.innerHTML = guia('historial_v4', [
+    '<b>Buscar un lote</b>: escribe el número de la etiqueta de abajo del frasco (ej.: 0152012026) y la app te dice cuándo se envasó, cuándo vence y de qué tambor salió.',
     'El calendario muestra el mes. Cada día tiene un circulito por actividad, con el color de la leyenda de abajo.',
     '<b>Toca un día</b> para ver su detalle (tócalo de nuevo para cerrarlo). Las acciones seguidas van juntas (si se encajaron 9 cajas, es un solo registro); tócalas para ver cada una.',
     'Bajo el calendario están los kilos envasados del mes y, más abajo, el detalle por variedad y por producto.',
     '<b>Deshacer</b> está en el detalle, para cada acción. Crea un movimiento contrario: nada se borra.',
-  ]) + `<section class="tarjeta calendario">
+  ]) + `<section class="tarjeta buscar-lote"><h3>🔎 Buscar un lote</h3>
+      <form id="fLote" class="fila-botones"><input id="qLote" inputmode="numeric" autocomplete="off" placeholder="N.º de lote (ej.: 0152012026)" aria-label="Número de lote">
+        <button type="submit">Buscar</button></form><div id="resLote"></div></section>
+    <section class="tarjeta calendario">
       <div class="mes-nav"><button type="button" class="sec mini" id="mesAnt" aria-label="Mes anterior">←</button><b id="mesTit"></b>
         <button type="button" class="sec mini" id="mesSig" aria-label="Mes siguiente">→</button></div>
       <div class="cal" id="cal"><p class="nota">Cargando…</p></div>
@@ -1846,8 +2156,28 @@ PANTALLAS.historial = async () => {
     <section class="tarjeta" id="resMes"></section>`;
   $('#mesAnt').onclick = () => { E.ctx.mes += 1; E.ctx.diaSel = null; pintarHistorial(); };
   $('#mesSig').onclick = () => { if (E.ctx.mes > 0) { E.ctx.mes -= 1; E.ctx.diaSel = null; pintarHistorial(); } };
+  $('#fLote').onsubmit = (ev) => { ev.preventDefault(); encolar(buscarLote); };
+  await cargarTambores().catch(() => null); // para nombrar tambores y lotes en el detalle
   await pintarHistorial();
 };
+
+// Lote → fecha de envasado, vencimiento, tambor y lo que se envasó ese día. Si no hay uno exacto, muestra los que empiezan igual.
+async function buscarLote() {
+  const q = String($('#qLote').value || '').replace(/\D/g, ''); const c = $('#resLote');
+  if (q.length < 3) { c.innerHTML = '<p class="error">Escribe el número de lote (solo números).</p>'; return; }
+  c.innerHTML = '<p class="nota">Buscando…</p>';
+  let filas = await consulta(sb.from('v_lotes').select('*').eq('lote', q));
+  const exacto = filas.length > 0;
+  if (!exacto) filas = await consulta(sb.from('v_lotes').select('*').like('lote', `${q}%`).order('dia', { ascending: false }).limit(10));
+  if (!$('#resLote')) return;
+  const fechaLarga = (d) => { const x = new Date(d + 'T12:00:00'); return `${DIAS[x.getDay()]} ${x.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' })}`; };
+  const ficha = (l) => `<div class="ficha-lote ${CLASE_VARIEDAD[l.variedad] || ''}">
+    <p>${htmlLote(l.lote)} · <b>${VARIEDADES[l.variedad]}</b>, tambor n.º ${l.numero} (cosecha ${MESES[l.cosecha_mes - 1]} ${l.cosecha_anio})${l.identificacion ? ` · ${esc(l.identificacion)}` : ''}</p>
+    <p>Envasado el <b>${fechaLarga(l.dia)}</b> (día ${l.dia_n} de ese tambor) · Vence el <b>${fechaLarga(l.vence)}</b></p>
+    <p class="chico">Ese día se envasó: ${(l.detalle || []).map((d) => `${num(d.unidades)} × ${esc((E.productos.get(d.producto) || {}).nombre || d.producto)}`).join(', ')} (${num(l.kg)} kg)</p></div>`;
+  c.innerHTML = filas.length ? (exacto ? '' : `<p class="nota">No hay un lote exacto ${esc(q)}. ${filas.length === 1 ? 'Este empieza igual' : 'Estos empiezan igual'}:</p>`) + filas.map(ficha).join('')
+    : `<p class="error">No encontré el lote ${esc(q)}.</p><p class="chico">Revisa el número. Los lotes existen desde que el tambor tiene número y cosecha en la app; lo envasado antes de usar la app no aparece.</p>`;
+}
 
 // Kilos envasados (nominales) de un conjunto de operaciones: solo envasados que no se deshicieron
 const kgEnvasado = (ops) => ops.filter((o) => o.tipo === 'envasar' && !o.anulada)
@@ -1861,7 +2191,10 @@ function resumenMovs(movs) {
       const a = porProd.get(m.producto_id) || { nombre: m.producto, s: 0, c: 0, prep: 0 };
       a.s += m.d_sueltas; a.c += m.d_cajas; a.prep += m.d_preparado; porProd.set(m.producto_id, a);
     }
-    if (m.tambor_id && Number(m.d_kg)) porTambor.set(m.tambor, (porTambor.get(m.tambor) || 0) + Number(m.d_kg));
+    if (m.tambor_id && Number(m.d_kg)) {
+      const t = tamborPorId(m.tambor_id); const n = t ? `${VARIEDADES[t.variedad]} ${nombreTambor(t)}` : m.tambor || `N.º ${m.tambor_id}`;
+      porTambor.set(n, (porTambor.get(n) || 0) + Number(m.d_kg));
+    }
   });
   const sig = (n, uno, varios) => (n ? `${n > 0 ? '+' : '−'}${plural(Math.abs(n), uno, varios)}` : '');
   const partes = [...porProd.entries()].map(([id, a]) => {
@@ -1956,6 +2289,9 @@ function pintarResumenMes(ini, lista) {
     : `<p class="kg-linea">🫙 Kilos envasados en ${MESES[ini.getMonth()]}: <b>0 kg</b></p>`;
 }
 
+// Lotes de un envasado: según el tambor y el día en que se registró
+const lotesDeOp = (o) => [...new Set(o.movs.filter((m) => m.tambor_id).map((m) => loteDe(tamborPorId(m.tambor_id), claveDia(new Date(o.fecha)))).filter(Boolean))];
+
 // Detalle de un día: acciones seguidas del mismo tipo, persona y pedido en un solo registro
 function pintarDia(k) {
   const lista = (E.ctx.porDia && E.ctx.porDia.get(k)) || [];
@@ -1975,11 +2311,13 @@ function pintarDia(k) {
     const vivas = g.ops.filter((o) => !o.anulada);
     const resumen = resumenMovs(vivas.flatMap((o) => o.movs));
     const horas = g.ops.length > 1 ? `${hhmm(g.ops[g.ops.length - 1].fecha)}–${hhmm(g.ops[0].fecha)}` : hhmm(g.ops[0].fecha);
+    const lotes = g.tipo === 'envasar' ? [...new Set(vivas.flatMap(lotesDeOp))] : [];
     html += `<div class="ficha mov t-${g.tipo} ${vivas.length ? '' : 'anulada'}">
       <button type="button" class="cabeza-grupo" data-grupo="${i}" aria-expanded="false">
         <span class="cabeza"><b><span class="icono" aria-hidden="true">${ICONOS[g.tipo] || '•'}</span>${TIPOS_VERBO[g.tipo] || g.tipo}${g.ops.length > 1 ? ` <span class="veces">× ${g.ops.length}</span>` : ''}</b><span class="chico">${horas} · ${esc(quien(g.usuaria))}</span></span>
         ${g.pedido ? `<span class="chico">${esc(g.pedido)}</span>` : ''}
         <span class="resumen">${esc(resumen || (vivas.length ? '' : 'Todo deshecho'))}</span>
+        ${lotes.length ? `<span class="chico">${lotes.length === 1 ? 'Lote' : 'Lotes'} ${lotes.map(htmlLote).join(' ')}</span>` : ''}
         <span class="chico ver">Ver detalle ▾</span>
       </button>
       <div class="detalle oculto" id="det${i}"></div></div>`;
@@ -1996,7 +2334,7 @@ function abrirGrupo(i, boton) {
   boton.querySelector('.ver').textContent = abierto ? 'Ver detalle ▾' : 'Ocultar detalle ▴';
   if (abierto) return;
   d.innerHTML = g.ops.map((o) => `<div class="op-fila ${o.anulada ? 'anulada' : ''}">
-      <span class="chico">${hhmm(o.fecha)}</span><span class="txt">${esc(resumenMovs(o.movs) || TIPOS_VERBO[o.tipo])}${o.nota ? ` <span class="chico">(${esc(o.nota)})</span>` : ''}</span>
+      <span class="chico">${hhmm(o.fecha)}</span><span class="txt">${esc(resumenMovs(o.movs) || TIPOS_VERBO[o.tipo])}${o.nota ? ` <span class="chico">(${esc(o.nota)})</span>` : ''}${o.tipo === 'envasar' && !o.anulada && lotesDeOp(o).length ? ` <span class="chico">· lote ${lotesDeOp(o).map(htmlLote).join(' ')}</span>` : ''}</span>
       ${o.anulada ? '<span class="chico">deshecho</span>' : o.tipo !== 'anulacion' ? `<button type="button" class="mini sec" data-anular="${o.operacion}">Deshacer</button>` : ''}</div>`).join('');
   d.querySelectorAll('[data-anular]').forEach((b) => {
     b.onclick = async () => {
@@ -2149,8 +2487,8 @@ PANTALLAS.config = async () => {
   });
   const ts = await consulta(sb.from('v_tambores').select('*').in('estado', ['abierto', 'sin_abrir']).order('creado_en', { ascending: false }));
   const c = $('#cfgTamb'); if (!c) return;
-  c.innerHTML = ts.length ? ts.map((t) => `<div class="cfg-fila ${CLASE_VARIEDAD[t.variedad]}"><span class="chico">${VARIEDADES[t.variedad]} · ${num(t.kg_iniciales)} kg</span>
-      <input value="${esc(t.identificacion || '')}" placeholder="Sin nombre (N.º ${t.id})" data-tamb="${t.id}" aria-label="Nombre del tambor ${t.id}"><button type="button" class="mini" data-guardar-tamb="${t.id}">Guardar</button></div>`).join('')
+  c.innerHTML = ts.length ? ts.map((t) => `<div class="cfg-fila ${CLASE_VARIEDAD[t.variedad]}"><span class="chico">${VARIEDADES[t.variedad]} ${esc(t.numero ? nombreTambor(t) : '(sin número)')} · ${num(t.kg_iniciales)} kg</span>
+      <input value="${esc(t.identificacion || '')}" placeholder="Nombre o nota (opcional)" data-tamb="${t.id}" aria-label="Nombre del tambor ${t.id}"><button type="button" class="mini" data-guardar-tamb="${t.id}">Guardar</button></div>`).join('')
     : '<p class="nota">No hay tambores abiertos ni cerrados.</p>';
   c.querySelectorAll('[data-guardar-tamb]').forEach((b) => {
     b.onclick = () => encolar(async () => {
@@ -2169,7 +2507,7 @@ PANTALLAS.ayuda = () => {
   app.innerHTML = enlazar(`<section class="tarjeta"><h3>Cómo funciona</h3>
     <p>Cada cosa que pasa en la bodega se registra pistoleando: envasar, juntar cajas, preparar y retirar pedidos. Con eso la app calcula sola el stock y los kilos de cada tambor. Nada se borra: si alguien se equivoca, se deshace y queda anotado quién y cuándo.</p></section>
   <section class="tarjeta"><h3>Primer día</h3><ol>
-    <li>En <b>Tambores</b>, registra cada tambor con su número, miel y kilos (si está empezado, los kilos que le quedan). Quedan <b>cerrados</b> (disponibles) hasta que abras los que vas a usar.</li>
+    <li>En <b>Tambores</b>, registra cada tambor con su miel, kilos (si está empezado, los kilos que le quedan), número y mes y año de cosecha. Quedan <b>cerrados</b> (disponibles) hasta que abras los que vas a usar.</li>
     <li>En <b>Conteo de inventario</b>, escribe cuántas cajas y frascos sueltos hay de cada producto.</li>
     <li>Desde ahí, cada envasado, caja, pedido y retiro se registra en su pantalla.</li></ol></section>
   <section class="tarjeta"><h3>Conectar la pistola</h3>
@@ -2194,14 +2532,25 @@ PANTALLAS.ayuda = () => {
     <p>Si alguien pasa a la sala y se lleva algo sin pedido, usa <b>Retiro manual</b>: pistolea lo que se lleva, escribe quién lo retiró y se rebaja al tiro del stock.</p>
     <p class="chico">En <b>Stock</b> se ve, por producto, cuánto está en pedidos pendientes y cuánto armado por retirar.</p></section>
   <section class="tarjeta"><h3>Varios iguales de una vez</h3>
-    <p>En <b>Envasar</b>, pistolea el frasco: entra con cantidad 1 y la cambias con − y +. Las cajas se pistolean una por una. En Envasar y Encajar lo pistoleado queda en una lista y se graba al tocar <b>Guardar</b>; si sales sin guardar, la app te avisa.</p>
-    <p>Al preparar un pedido y en Encajar, toca ×10, ×12 u Otra (la cantidad se escribe ahí mismo) y pistolea un solo frasco o caja: esa lectura cuenta por esa cantidad. Después vuelve sola a ×1.</p>
+    <p>En <b>Envasar</b> y al armar un pedido, pistolea el frasco: entra con cantidad 1 y la cambias con − y + (o escribes el número) y tocas <b>Listo</b>. Las cajas se pistolean una por una. En Envasar y Encajar lo pistoleado queda en una lista y se graba al tocar <b>Guardar</b>; si sales sin guardar, la app te avisa. Al armar un pedido, cada frasco se graba al tocar Listo o al pistolear el siguiente.</p>
+    <p>En <b>Encajar</b>, con − y + en la lista corriges cuántas cajas van.</p>
     <p class="chico">Los frascos de 500 g y 1 kg tienen código y se pistolean igual que los demás. Sus cajas de 10 casi nunca llevan etiqueta: se registran en <b>Encajar</b>, en el recuadro "Encajar sin pistolear".</p></section>
+  <section class="tarjeta"><h3>Lotes</h3>
+    <p>Cada tambor tiene su <b>número</b> y su <b>mes y año de cosecha</b> (se anotan al registrarlo en <b>Tambores</b>). Con eso la app arma el lote de cada día de envasado: miel (0 Ulmo, 1 Bosque Nativo, 2 Quillay) + número del tambor + día de envasado de ese tambor + mes y año de cosecha. Ejemplo: <b>0152012026</b> = Ulmo, tambor 15, segundo día, cosecha enero 2026.</p>
+    <ul><li>En <b>Envasar</b> se ve el <b>lote de hoy</b> de cada tambor en uso: es el de la etiqueta de abajo del frasco. Registra el envasado el mismo día, para que el lote cuadre.</li>
+      <li>Si un cliente pregunta por la fecha de envasado o de vencimiento, búscalo en el <b>Historial</b> con el número de la etiqueta. Vence 2 años después del envasado.</li>
+      <li>Si le echas miel de un tambor a otro, toca <b>Eché miel de otro tambor</b> (en Envasar o en Tambores). El lote sigue siendo el del tambor que se está envasando; los kilos son aproximados y la diferencia se ve en la merma del otro tambor.</li></ul></section>
+  <section class="tarjeta"><h3>Sacar frascos de una caja armada</h3>
+    <p>Para un encargo o un pack regalo con frascos de cajas ya armadas: en <b>Encajar</b>, elige <b>Desarmar caja</b>, pistolea la caja y toca Guardar. Sus frascos pasan a sueltos y después los registras donde vayan (pedido, retiro manual o pack).</p>
+    <p>En <b>Retiro manual</b>, si alguien se lleva solo algunos frascos de una caja, pistolea la caja y toca <b>Solo algunos frascos</b> en su línea.</p>
+    <p>¿Un producto no cuadra con lo que hay? En <b>Stock</b>, toca <b>Corregir</b> en su fila y escribe lo que hay de verdad.</p></section>
+  <section class="tarjeta"><h3>Archivos de los pedidos</h3>
+    <p>El inbound, las etiquetas de códigos, de bultos y de frágil se adjuntan al pedido (al cargarlo en <b>Nuevo pedido</b> o después, dentro del pedido). La Pipa los descarga desde el pedido, en <b>Pedidos</b>; los que tienen archivos muestran 📎.</p></section>
   <section class="tarjeta"><h3>Nombres y avisos</h3>
     <p>Para cambiar el nombre de un producto o de un tambor, o volver a mostrar los avisos que marcaste "No volver a mostrar", entra a <b>Configuración</b>.</p></section>
   <section class="tarjeta"><h3>Sin señal</h3>
     <p>La app funciona sin internet en el aparato donde ya se abrió alguna vez con señal. Bajo el título aparece "📴 Sin conexión".</p>
-    <ul><li>Sin señal se puede <b>envasar</b>, <b>encajar</b>, registrar, abrir y terminar <b>tambores</b>, hacer <b>retiros manuales</b> y el <b>conteo de inventario</b>. Todo queda guardado en el aparato ("X registros por subir") y se sube solo cuando vuelve la señal.</li>
+    <ul><li>Sin señal se puede <b>envasar</b>, <b>encajar</b> y desarmar cajas, registrar, abrir, terminar y mezclar <b>tambores</b>, hacer <b>retiros manuales</b>, el <b>conteo de inventario</b> y corregir el stock. Todo queda guardado en el aparato ("X registros por subir") y se sube solo cuando vuelve la señal.</li>
       <li>Necesitan internet: cargar pedidos, subir facturas, armar y retirar pedidos, y el historial.</li>
       <li>El stock que se ve sin señal es el de la última vez que hubo conexión; se pone al día al subir lo pendiente.</li>
       <li>Si algo no se pudo subir (por ejemplo, un tambor que otra persona ya había terminado), aparece un aviso con el detalle.</li></ul></section>`);
