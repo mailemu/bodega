@@ -130,10 +130,21 @@ const Cola = {
 const nuevoIdLocal = () => { const n = Number(leer('id_local') || 0) - 1; guardar('id_local', String(n)); return n; };
 const mapaIds = () => leerJSON('mapa_ids', {});
 
+// "Guardando…": mientras la app espera al servidor se ve una franja arriba, para que nadie piense que no se grabó
+let enVuelo = 0; let timerOcupado = null;
+function pintarOcupado() {
+  let d = $('#ocupado');
+  if (!d) { d = document.createElement('div'); d.id = 'ocupado'; d.className = 'ocupado oculto'; d.textContent = '⏳ Guardando…'; document.body.appendChild(d); }
+  clearTimeout(timerOcupado);
+  if (enVuelo > 0) timerOcupado = setTimeout(() => d.classList.remove('oculto'), 150); else d.classList.add('oculto');
+}
 async function rpcRed(fn, args) {
-  const { data, error } = await sb.rpc(fn, args);
-  if (error) { const e = new Error(error.message || 'Error'); e.codigo = error.hint; throw e; }
-  return data;
+  enVuelo++; pintarOcupado();
+  try {
+    const { data, error } = await sb.rpc(fn, args);
+    if (error) { const e = new Error(error.message || 'Error'); e.codigo = error.hint; throw e; }
+    return data;
+  } finally { enVuelo--; pintarOcupado(); }
 }
 async function rpc(fn, args = {}) {
   if (fn === 'op_anular' && args.p_operacion < 0) { // deshacer algo guardado sin señal
@@ -760,11 +771,15 @@ function agregarAlBorrador(p, unidad, { juntar = true, activar = false } = {}) {
 async function guardarBorrador() {
   const op = E.ctx.opBorr; const b = [...E.ctx.borrador].reverse(); if (!b.length) return; // en el orden en que se pistoleó
   E.ctx.activa = null;
-  for (const l of b) {
-    await op.guardar(l); // si una falla, se detiene y las que quedan siguen en la lista
-    E.ctx.borrador = E.ctx.borrador.filter((x) => x !== l); pintarBorrador();
-  }
+  const g = $('#btnGuardar'); if (g) { g.disabled = true; g.textContent = '⏳ Guardando…'; }
+  // Todas las líneas a la vez (una sola espera); las que fallen quedan en la lista para reintentar
+  const res = await Promise.allSettled(b.map((l) => op.guardar(l)));
+  const fallas = res.map((r, k) => ({ r, l: b[k] })).filter((x) => x.r.status === 'rejected');
+  E.ctx.borrador = E.ctx.borrador.filter((l) => fallas.some((x) => x.l === l));
+  pintarBorrador();
+  if (fallas.length) throw new Error(`${plural(fallas.length, 'línea no se guardó', 'líneas no se guardaron')} (siguen en la lista): ${mensaje(fallas[0].r.reason)}`);
   aviso(Cola.leer().length ? `Guardado en este aparato (${plural(b.length, 'línea', 'líneas')}): se sube solo cuando vuelva la señal.` : `Guardado: ${plural(b.length, 'línea', 'líneas')}.`, 'ok');
+  if (E.pantalla === 'envasar') cargarTambores().then(pintarUsos).catch(() => null); // kilos al día, sin hacer esperar
 }
 
 // Panel de cantidad de Envasar: el último frasco pistoleado, con − y + (se guarda solo al pistolear el siguiente)
@@ -1964,9 +1979,10 @@ function htmlResumenTambores(t) {
 // En la base: sin_abrir = cerrado, abierto = abierto, cerrado = usado.
 
 PANTALLAS.tambores = async () => {
-  app.innerHTML = guia('tambores_v3', [
+  app.innerHTML = guia('tambores_v4', [
     'Arriba ves cuántos tambores <b>cerrados</b> (sin usar) hay de cada miel: son los disponibles en bodega.',
-    '<b>Registrar tambores</b>: cuando llegan, anota la miel, los kilos, el <b>número</b> del tambor y el <b>mes y año de cosecha</b> (con eso la app arma el lote). Si llegan varios, escribe cuántos y el número del primero: los demás siguen en orden. Quedan <b>cerrados</b> hasta que los abras.',
+    '<b>Registrar tambores</b>: elige la miel y llena una fila por tambor: número, kilos, mes y año de cosecha (con eso la app arma el lote) y, si quieres, un nombre (por ejemplo, el proveedor).',
+    'Con <b>+ Agregar fila</b> aparece otra fila con el número siguiente y la misma cosecha, kilos y nombre de la anterior: cambia solo lo distinto. Al final toca <b>Registrar</b> y se guardan todos. Quedan <b>cerrados</b> hasta que los abras.',
     'La numeración parte de nuevo en 1 cada año de cosecha: el tambor 3 de 2026 y el 3 de 2027 son distintos.',
     '<b>Abrir</b>: cuando empiezas a envasar de él. Puede haber más de uno abierto por miel.',
     '<b>Terminar</b>: cuando se acaba. Pasa a <b>Usados</b>, con lo que se envasó de él.',
@@ -1980,40 +1996,64 @@ PANTALLAS.tambores = async () => {
   <form id="fTambor" class="tarjeta oculto">
     <h3>Registrar tambores</h3>
     <label>Miel</label><div class="opciones" id="fVar">${Object.entries(VARIEDADES).map(([v, n]) => `<button type="button" class="var-btn ${CLASE_VARIEDAD[v]}" data-var="${v}">${n}</button>`).join('')}</div>
-    <div class="dos-col">
-      <label>Kilos de cada tambor<input name="kg" type="text" inputmode="decimal" autocomplete="off" required placeholder="Ej.: 300 o 287,5"></label>
-      <label>¿Cuántos tambores?<input name="cuantos" type="number" min="1" max="50" inputmode="numeric" value="1"></label>
-    </div>
-    <div class="tres-col">
-      <label><span id="lblNumero">Número del tambor</span><input name="numero" type="number" min="1" max="999" inputmode="numeric" required placeholder="Ej.: 15"></label>
-      <label>Mes de cosecha<select name="mes" required><option value="">Elige…</option>${MESES.map((m, k) => `<option value="${k + 1}">${m}</option>`).join('')}</select></label>
-      <label>Año de cosecha<input name="anio" type="number" min="2000" max="2100" inputmode="numeric" required value="${new Date().getFullYear()}"></label>
-    </div>
+    <div class="tabla-scroll"><table class="tabla compacta filas-tambor"><thead><tr><th>N.º</th><th>Kilos</th><th>Mes de cosecha</th><th>Año</th><th>Nombre (opcional)</th><th></th></tr></thead>
+      <tbody id="filasT"></tbody></table></div>
+    <button type="button" class="sec mini" id="masFilaT">+ Agregar fila</button>
     <p class="chico" id="vistaLote"></p>
-    <label>Nombre o nota (opcional)<input name="ident" placeholder="Lo que diga el tambor, si quieres"></label>
     <label class="check" id="lblAbrir"><input type="checkbox" name="abrir"> Lo abro ahora (voy a envasar de él)</label>
-    <div class="fila-botones"><button type="submit">Registrar</button><button type="button" class="sec" id="cancTambor">Cancelar</button></div>
+    <div class="fila-botones"><button type="submit" id="btnRegT">Registrar</button><button type="button" class="sec" id="cancTambor">Cancelar</button></div>
   </form>
   <div id="usadosT"></div>`;
   const f = $('#fTambor'); let variedad = null;
-  const elegirVar = (v) => { variedad = v; f.querySelectorAll('[data-var]').forEach((b) => b.classList.toggle('elegida', b.dataset.var === v)); };
-  f.querySelectorAll('[data-var]').forEach((b) => { b.onclick = () => elegirVar(b.dataset.var); });
-  const cerrarForm = () => { f.reset(); elegirVar(null); $('#vistaLote').textContent = ''; f.classList.add('oculto'); $('#btnNuevoT').classList.remove('oculto'); };
-  // Vista previa: números que van a quedar y lote base
-  const vista = () => {
-    const n = parseInt(f.numero.value, 10); const k = Math.max(1, parseInt(f.cuantos.value, 10) || 1); const mes = parseInt(f.mes.value, 10); const anio = parseInt(f.anio.value, 10);
-    $('#lblNumero').textContent = k > 1 ? 'Número del primero' : 'Número del tambor';
-    $('#vistaLote').textContent = n >= 1 ? `${k > 1 ? `Quedan los n.º ${n} a ${n + k - 1}` : `Queda el n.º ${n}`}${mes && anio ? ` de la cosecha ${MESES[mes - 1]} ${anio}` : ''}.`
-      + (variedad && n >= 1 && mes && anio ? ` Lote del primer día: ${DIGITO_MIEL[variedad]}${n}1${String(mes).padStart(2, '0')}${anio}.` : '') : '';
+  const tbody = $('#filasT');
+  const opMes = (sel) => `<option value="">—</option>${MESES.map((m, k) => `<option value="${k + 1}" ${Number(sel) === k + 1 ? 'selected' : ''}>${m}</option>`).join('')}`;
+  // Una fila por tambor; la nueva copia cosecha, kilos y nombre de la anterior y sigue con el número siguiente
+  const agregarFila = (enfocar = true) => {
+    const ult = tbody.lastElementChild; const val = (c) => (ult ? ult.querySelector(c).value : '');
+    const n = parseInt(val('.ft-num'), 10);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td><input class="ft-num" type="number" min="1" max="999" inputmode="numeric" value="${n >= 1 ? n + 1 : ''}" aria-label="Número"></td>
+      <td><input class="ft-kg" type="text" inputmode="decimal" autocomplete="off" value="${esc(val('.ft-kg'))}" placeholder="Ej.: 291,4" aria-label="Kilos"></td>
+      <td><select class="ft-mes" aria-label="Mes de cosecha">${opMes(val('.ft-mes'))}</select></td>
+      <td><input class="ft-anio" type="number" min="2000" max="2100" inputmode="numeric" value="${esc(val('.ft-anio') || new Date().getFullYear())}" aria-label="Año de cosecha"></td>
+      <td><input class="ft-nom" autocomplete="off" value="${esc(val('.ft-nom'))}" placeholder="Ej.: Don Pedro" aria-label="Nombre"></td>
+      <td><button type="button" class="cruz" aria-label="Quitar fila">×</button></td>`;
+    tr.querySelector('.cruz').onclick = () => { if (tbody.children.length > 1) tr.remove(); else tr.querySelectorAll('input').forEach((i) => { if (!i.classList.contains('ft-anio')) i.value = ''; }); vista(); };
+    tr.querySelectorAll('input, select').forEach((i) => { i.oninput = vista; i.onchange = vista; });
+    tbody.appendChild(tr); vista();
+    if (enfocar) (tr.querySelector('.ft-num').value ? tr.querySelector('.ft-kg') : tr.querySelector('.ft-num')).focus();
   };
-  ['numero', 'mes', 'anio'].forEach((k) => { f[k].oninput = vista; f[k].onchange = vista; });
-  f.querySelectorAll('[data-var]').forEach((b) => b.addEventListener('click', vista));
-  f.cuantos.oninput = () => { const varios = parseInt(f.cuantos.value, 10) > 1; $('#lblAbrir').classList.toggle('oculto', varios); if (varios) f.abrir.checked = false; vista(); };
-  $('#btnNuevoT').onclick = () => { f.classList.remove('oculto'); $('#btnNuevoT').classList.add('oculto'); f.kg.focus(); };
+  const elegirVar = (v) => { variedad = v; f.querySelectorAll('[data-var]').forEach((b) => b.classList.toggle('elegida', b.dataset.var === v)); vista(); };
+  f.querySelectorAll('[data-var]').forEach((b) => { b.onclick = () => elegirVar(b.dataset.var); });
+  // Vista previa: cuántos van y el lote del primer día del primero
+  function vista() {
+    const filas = leerFilasTambor(tbody); const k = tbody.children.length;
+    $('#lblAbrir').classList.toggle('oculto', k > 1); if (k > 1) f.abrir.checked = false;
+    const p = filas[0];
+    $('#vistaLote').textContent = filas.length ? `${plural(filas.length, 'tambor listo', 'tambores listos')} para registrar.`
+      + (variedad && p && p.numero && p.mes && p.anio ? ` Lote del primer día del n.º ${p.numero}: ${DIGITO_MIEL[variedad]}${p.numero}1${String(p.mes).padStart(2, '0')}${p.anio}.` : '') : '';
+  }
+  const cerrarForm = () => { f.reset(); elegirVar(null); tbody.innerHTML = ''; agregarFila(false); $('#vistaLote').textContent = ''; f.classList.add('oculto'); $('#btnNuevoT').classList.remove('oculto'); };
+  agregarFila(false);
+  $('#masFilaT').onclick = () => agregarFila();
+  $('#btnNuevoT').onclick = () => { f.classList.remove('oculto'); $('#btnNuevoT').classList.add('oculto'); tbody.querySelector('.ft-num').focus(); };
   $('#cancTambor').onclick = cerrarForm;
-  f.onsubmit = (ev) => { ev.preventDefault(); encolar(async () => { if (await registrarTambores(f, variedad)) { cerrarForm(); await pintarTambores(); } }); };
+  f.onsubmit = (ev) => { ev.preventDefault(); encolar(async () => { if (await registrarTambores(f, variedad, tbody)) { cerrarForm(); await pintarTambores(); } }); };
   await pintarTambores();
 };
+
+// Filas completas del formulario (las vacías se ignoran)
+function leerFilasTambor(tbody) {
+  return [...tbody.children].map((tr, k) => ({
+    fila: k + 1,
+    numero: parseInt(tr.querySelector('.ft-num').value, 10) || null,
+    kg: Number(String(tr.querySelector('.ft-kg').value).replace(',', '.')) || null,
+    mes: parseInt(tr.querySelector('.ft-mes').value, 10) || null,
+    anio: parseInt(tr.querySelector('.ft-anio').value, 10) || null,
+    nombre: tr.querySelector('.ft-nom').value.trim(),
+    vacia: !tr.querySelector('.ft-num').value && !tr.querySelector('.ft-kg').value,
+  })).filter((x) => !x.vacia);
+}
 
 // Nombre del tambor en las tablas: número y cosecha, el nombre libre si tiene, y los kilos recibidos o cedidos por mezcla
 const nombreCelda = (t) => `<b>${esc(nombreTambor(t))}</b>${t.numero && t.identificacion ? ` <span class="chico">${esc(t.identificacion)}</span>` : ''}`
@@ -2071,34 +2111,42 @@ async function terminarOtrosAbiertos(otros, v) {
   if (r.ok) for (const x of otros) await rpc('tambor_cerrar', { p_id: x.id });
 }
 
-async function registrarTambores(f, v) {
-  const kg = Number(String(f.kg.value).replace(',', '.'));
-  const cuantos = Math.max(1, parseInt(f.cuantos.value, 10) || 1);
+async function registrarTambores(f, v, tbody) {
   if (!v) throw new Error('Elige la miel');
-  if (!(kg > 0)) throw new Error('Escribe los kilos del tambor');
-  if (cuantos > 50) throw new Error('Máximo 50 tambores de una vez');
-  const numero = parseInt(f.numero.value, 10); const mes = parseInt(f.mes.value, 10); const anio = parseInt(f.anio.value, 10);
-  if (!(numero >= 1 && numero + cuantos - 1 <= 999)) throw new Error('Escribe el número del tambor (de 1 a 999).');
-  if (!(mes >= 1 && mes <= 12)) throw new Error('Elige el mes de cosecha.');
-  if (!(anio >= 2000 && anio <= 2100)) throw new Error('Escribe el año de cosecha (ej.: 2026).');
-  // Sin repetir números de la misma miel y cosecha (la base también lo revisa)
-  const usados = tamboresConCola(E.todosTambores || []).filter((t) => t.variedad === v && Number(t.cosecha_anio) === anio).map((t) => Number(t.numero));
-  const choca = Array.from({ length: cuantos }, (_, k) => numero + k).filter((n) => usados.includes(n));
-  if (choca.length) throw new Error(`Ya hay ${choca.length === 1 ? 'un tambor' : 'tambores'} de ${VARIEDADES[v]} con el n.º ${choca.join(', ')} de la cosecha ${anio}.`);
-  const abrir = cuantos === 1 && f.abrir.checked;
-  if (abrir) await terminarOtrosAbiertos(E.tambores.filter((t) => t.variedad === v), v);
-  const ident = f.ident.value.trim();
-  let ultimo = null;
-  for (let k = 0; k < cuantos; k++) {
-    const r = await rpc('tambor_alta', { p_variedad: v, p_kg: kg, p_identificacion: ident || null, p_abrir: abrir,
-      p_numero: numero + k, p_cosecha_mes: mes, p_cosecha_anio: anio });
-    ultimo = r.tambor;
+  const filas = leerFilasTambor(tbody);
+  if (!filas.length) throw new Error('Llena al menos una fila: número y kilos.');
+  if (filas.length > 60) throw new Error('Máximo 60 tambores de una vez.');
+  for (const x of filas) {
+    const en = filas.length > 1 ? ` (fila ${x.fila})` : '';
+    if (!(x.numero >= 1 && x.numero <= 999)) throw new Error(`Escribe el número del tambor${en}, de 1 a 999.`);
+    if (!(x.kg > 0)) throw new Error(`Escribe los kilos del tambor n.º ${x.numero}${en} (solo números, ej.: 287,5).`);
+    if (!(x.mes >= 1 && x.mes <= 12)) throw new Error(`Elige el mes de cosecha del tambor n.º ${x.numero}${en}.`);
+    if (!(x.anio >= 2000 && x.anio <= 2100)) throw new Error(`Escribe el año de cosecha del tambor n.º ${x.numero}${en} (ej.: 2026).`);
   }
-  if (abrir) guardar('tambor_' + v, ultimo.id);
-  await cargarTambores();
-  pitido(true);
-  aviso(cuantos > 1 ? `${cuantos} tambores de ${VARIEDADES[v]} registrados (n.º ${numero} a ${numero + cuantos - 1}, ${num(kg)} kg cada uno), cerrados.`
-    : `Tambor ${nombreTambor(ultimo)} de ${VARIEDADES[v]} registrado (${num(kg)} kg)${abrir ? ' y abierto' : ', cerrado'}.`, 'ok');
+  // Sin repetir números de la misma miel y año de cosecha, ni en la tabla ni con los que ya existen (la base también lo revisa)
+  const clave = (x) => `${x.anio}-${x.numero}`;
+  const repetidas = filas.filter((x, k) => filas.findIndex((y) => clave(y) === clave(x)) !== k);
+  if (repetidas.length) throw new Error(`El n.º ${repetidas.map((x) => x.numero).join(', ')} está dos veces en la tabla (misma cosecha).`);
+  const existentes = new Set(tamboresConCola(E.todosTambores || []).filter((t) => t.variedad === v && t.numero).map((t) => `${t.cosecha_anio}-${t.numero}`));
+  const choca = filas.filter((x) => existentes.has(clave(x)));
+  if (choca.length) throw new Error(`Ya hay ${choca.length === 1 ? 'un tambor' : 'tambores'} de ${VARIEDADES[v]} con el n.º ${choca.map((x) => `${x.numero} (cosecha ${x.anio})`).join(', ')}.`);
+  const abrir = filas.length === 1 && f.abrir.checked;
+  if (abrir) await terminarOtrosAbiertos(E.tambores.filter((t) => t.variedad === v), v);
+  // Todos a la vez: una sola espera en vez de una por tambor
+  const res = await Promise.allSettled(filas.map((x) => rpc('tambor_alta', { p_variedad: v, p_kg: x.kg, p_identificacion: x.nombre || null, p_abrir: abrir,
+    p_numero: x.numero, p_cosecha_mes: x.mes, p_cosecha_anio: x.anio })));
+  const ok = res.filter((r) => r.status === 'fulfilled'); const mal = res.map((r, k) => ({ r, x: filas[k] })).filter((o) => o.r.status === 'rejected');
+  if (abrir && ok.length) guardar('tambor_' + v, ok[0].value.tambor.id);
+  pitido(!mal.length);
+  if (ok.length) aviso(ok.length > 1 ? `${ok.length} tambores de ${VARIEDADES[v]} registrados, cerrados.`
+    : `Tambor ${nombreTambor(ok[0].value.tambor)} de ${VARIEDADES[v]} registrado${abrir ? ' y abierto' : ', cerrado'}.`, 'ok');
+  if (mal.length) {
+    // Quedan en la tabla solo los que no se pudieron registrar, para corregirlos
+    const fallidas = new Set(mal.map((o) => o.x.fila));
+    [...tbody.children].forEach((tr, k) => { if (!fallidas.has(k + 1)) tr.remove(); });
+    if (ok.length) await pintarTambores();
+    throw new Error(`No se ${mal.length === 1 ? 'pudo registrar el n.º' : 'pudieron registrar los n.º'} ${mal.map((o) => o.x.numero).join(', ')}: ${mensaje(mal[0].r.reason)}`);
+  }
   return true;
 }
 
@@ -2136,7 +2184,7 @@ async function accionTambor(accion, id, lista) {
     await rpc('tambor_anular', { p_id: id, p_motivo: `Anulado por ${E.nombre}` });
   }
   pitido(true); aviso('Listo.', 'ok');
-  await cargarTambores(); await pintarTambores();
+  await pintarTambores(); // ya recarga los tambores
 }
 
 // ───────── Historial (con Deshacer) ─────────
