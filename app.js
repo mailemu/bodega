@@ -479,7 +479,25 @@ function pintarDesconocido(cod) {
   d.innerHTML = `<button type="button" class="sec ancho" data-ir="codigo" data-codigo="${esc(cod)}">La app no conoce el código ${esc(cod)}: registrarlo</button>`;
 }
 
+// Si la pistola escribió en una casilla que ya tenía un número (ej.: la cantidad "10"), el código queda pegado detrás: se separa
+function codigoDesde(v) {
+  v = String(v || '').trim();
+  if (E.codigos.has(v)) return v;
+  for (const n of [14, 13, 12, 8]) { const s = v.slice(-n); if (s.length === n && E.codigos.has(s)) return s; }
+  return v;
+}
+// Cajita de cantidad: lo que se escribe a mano se aplica tras una pausa, para que la pistola (que escribe muy rápido) no la cambie
+function cantidadConPausa(i, fijar) {
+  let t = null;
+  i.oninput = () => {
+    clearTimeout(t);
+    t = setTimeout(() => { const v = i.value.trim(); const n = parseInt(v, 10); if (/^\d{1,3}$/.test(v) && n >= 1 && n <= 500) fijar(n); }, 350);
+  };
+  return () => clearTimeout(t);
+}
+
 function buscarCodigo(cod) {
+  cod = codigoDesde(cod);
   const c = E.codigos.get(cod);
   if (!c) { const e = new Error(`Código desconocido: ${cod}`); e.desconocido = cod; throw e; }
   return { tipo: c.tipo, p: E.productos.get(c.producto_id) };
@@ -765,11 +783,11 @@ function pintarPanelCantidad() {
   const fijar = (n) => { if (Number.isInteger(n) && n >= 1 && n <= 500) { l.n = n; i.value = n; const v = $(`#borr [data-mas="${l.id}"]`); if (v) v.previousElementSibling.textContent = n; } };
   $('#cMenos').onclick = () => fijar(l.n - 1);
   $('#cMas').onclick = () => fijar(l.n + 1);
-  i.oninput = () => { const n = parseInt(i.value, 10); if (n >= 1 && n <= 500) fijar(n); };
+  const pararPausa = cantidadConPausa(i, fijar);
   i.onkeydown = (ev) => {
     if (ev.key !== 'Enter') return;
     ev.preventDefault(); const v = i.value.trim();
-    if (v.length >= 6) { i.value = l.n; encolar(() => leerEnvasar(v)); return; } // la pistola escribió aquí: es otro producto
+    if (v.length >= 6) { pararPausa(); i.value = l.n; encolar(() => leerEnvasar(v)); return; } // la pistola escribió aquí: es otro producto
     const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 500) { aviso('Escribe una cantidad entre 1 y 500.', 'error'); return; }
     fijar(n); E.ctx.activa = null; pintarBorrador(); enfocarScan();
   };
@@ -1065,11 +1083,11 @@ function pintarPend(id) {
   const fijar = (n) => { if (Number.isInteger(n) && n >= 1 && n <= 500) { l.n = n; i.value = n; } };
   $('#pMenos').onclick = () => fijar(l.n - 1);
   $('#pMas').onclick = () => fijar(l.n + 1);
-  i.oninput = () => { const n = parseInt(i.value, 10); if (n >= 1 && n <= 500) fijar(n); };
+  const pararPausa = cantidadConPausa(i, fijar);
   i.onkeydown = (ev) => {
     if (ev.key !== 'Enter') return;
     ev.preventDefault(); const v = i.value.trim();
-    if (v.length >= 6) { i.value = l.n; encolar(() => leerPreparar(id, v)); return; } // la pistola escribió aquí: es otro producto
+    if (v.length >= 6) { pararPausa(); i.value = l.n; encolar(() => leerPreparar(id, v)); return; } // la pistola escribió aquí: es otro producto
     const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 500) { aviso('Escribe una cantidad entre 1 y 500.', 'error'); return; }
     fijar(n); encolar(() => grabarPend(id)); enfocarScan();
   };
@@ -1468,7 +1486,9 @@ PANTALLAS.pedido = async ({ id } = {}) => {
     i.onfocus = () => { i.dataset.antes = i.value; };
     i.onkeydown = (ev) => {
       if (ev.key !== 'Enter' || i.value.length < 8 || !$('#scan')) return;
-      ev.preventDefault(); const cod = i.value; i.value = i.dataset.antes || ''; actualizarResumenPedido();
+      ev.preventDefault(); const v = i.value.trim(); const cod = codigoDesde(v);
+      // Lo que estaba escrito antes del código (ej.: "10" + código) vuelve a la casilla
+      i.value = cod !== v && v.endsWith(cod) ? v.slice(0, v.length - cod.length) : i.dataset.antes || ''; actualizarResumenPedido();
       encolar(async () => { const { p, tipo } = buscarCodigo(cod); sumarPistoleadoAlPedido(p, tipo === 'caja' ? 'caja' : 'unidad'); });
     };
   });
