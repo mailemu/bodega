@@ -868,16 +868,23 @@ async function mezclarTambores() {
     html: `<label>Tambor que estás envasando (recibe la miel)<select class="mz-dest">${abiertos.map((t) => `<option value="${t.id}">${esc(etq(t))}</option>`).join('')}</select></label>
       <label>Tambor del que sacaste la miel<select class="mz-orig"></select></label>
       <label>Kilos que echaste (aproximados)<input class="mz-kg" type="text" inputmode="decimal" autocomplete="off"></label>
-      <p class="chico">Si no sabes cuánto fue, deja la mitad. El lote sigue siendo el del tambor que estás envasando. La diferencia se verá en la merma del otro tambor cuando se termine.</p>`,
-    alAceptar: (d) => ({ destino: Number(d.querySelector('.mz-dest').value), origen: Number(d.querySelector('.mz-orig').value), kg: d.querySelector('.mz-kg').value }) });
+      <p class="chico mz-nota"></p>`,
+    alAceptar: (d) => ({ destino: Number(d.querySelector('.mz-dest').value), origen: d.querySelector('.mz-orig').value, kg: d.querySelector('.mz-kg').value }) });
   const caja = [...document.querySelectorAll('.dialogo')].pop();
-  const sDest = caja.querySelector('.mz-dest'); const sOrig = caja.querySelector('.mz-orig'); const iKg = caja.querySelector('.mz-kg');
+  const sDest = caja.querySelector('.mz-dest'); const sOrig = caja.querySelector('.mz-orig'); const iKg = caja.querySelector('.mz-kg'); const nota = caja.querySelector('.mz-nota');
   let kgEditado = false; iKg.oninput = () => { kgEditado = true; };
-  const ponerKg = () => { const o = todos.find((t) => t.id === Number(sOrig.value)); if (o && !kgEditado) iKg.value = String(Math.round(Number(o.kg_restantes) / 2 * 10) / 10).replace('.', ','); };
+  // Raspados de tambores ya usados (o que no están en la app): solo entra miel al tambor que se envasa
+  const ponerKg = () => {
+    const sinId = sOrig.value === 'sin_id'; const o = todos.find((t) => t.id === Number(sOrig.value));
+    nota.textContent = sinId ? 'Para raspados de tambores ya usados o que no están en la app. Solo se suman los kilos al tambor que estás envasando; ningún otro tambor pierde miel.'
+      : 'Si no sabes cuánto fue, deja la mitad. El lote sigue siendo el del tambor que estás envasando. La diferencia se verá en la merma del otro tambor cuando se termine.';
+    if (kgEditado) return;
+    iKg.value = sinId ? '' : o ? String(Math.round(Number(o.kg_restantes) / 2 * 10) / 10).replace('.', ',') : '';
+  };
   const pintarOrigen = () => {
     const d = abiertos.find((t) => t.id === Number(sDest.value));
     const ops = todos.filter((t) => t.id !== d.id && t.variedad === d.variedad && Number(t.kg_restantes) > 0);
-    sOrig.innerHTML = ops.length ? ops.map((t) => `<option value="${t.id}">${esc(etq(t))}</option>`).join('') : '<option value="">No hay otro tambor de esta miel</option>';
+    sOrig.innerHTML = ops.map((t) => `<option value="${t.id}">${esc(etq(t))}</option>`).join('') + '<option value="sin_id">Miel sin identificar (raspados de otros tambores)</option>';
     kgEditado = false; ponerKg();
   };
   sDest.onchange = pintarOrigen; sOrig.onchange = () => { kgEditado = false; ponerKg(); };
@@ -886,13 +893,14 @@ async function mezclarTambores() {
   const r = await pr;
   if (!r.ok) { enfocarScan(); return; }
   const kg = Number(String(r.valor.kg).replace(',', '.'));
-  if (!r.valor.origen) throw new Error('No hay otro tambor de esa miel para mezclar.');
-  if (!(kg > 0)) throw new Error('Escribe los kilos aproximados (ej.: 140).');
-  const res = await rpc('op_mezcla', { p_destino: r.valor.destino, p_origen: r.valor.origen, p_kg: kg });
+  const origen = r.valor.origen === 'sin_id' ? null : Number(r.valor.origen);
+  if (!(kg > 0)) throw new Error('Escribe los kilos aproximados (ej.: 5).');
+  const res = await rpc('op_mezcla', { p_destino: r.valor.destino, p_origen: origen, p_kg: kg });
   await cargarTambores(); pintarUsos();
-  const d = tamborPorId(r.valor.destino) || res.destino || {}; const o = tamborPorId(r.valor.origen) || res.origen || {};
-  registrar(true, `Mezcla: ~${num(kg)} kg del tambor ${nombreTambor(o)} al ${nombreTambor(d)}`, { op: res.operacion, alDeshacer: async () => { await cargarTambores(); pintarUsos(); } });
-  if (!$('#log')) { pitido(true); aviso(`Mezcla registrada: ~${num(kg)} kg del tambor ${nombreTambor(o)} al ${nombreTambor(d)}.`, 'ok'); }
+  const d = tamborPorId(r.valor.destino) || res.destino || {}; const o = origen ? tamborPorId(origen) || res.origen || {} : null;
+  const texto = o ? `~${num(kg)} kg del tambor ${nombreTambor(o)} al ${nombreTambor(d)}` : `~${num(kg)} kg de miel sin identificar al tambor ${nombreTambor(d)}`;
+  registrar(true, `Mezcla: ${texto}`, { op: res.operacion, alDeshacer: async () => { await cargarTambores(); pintarUsos(); } });
+  if (!$('#log')) { pitido(true); aviso(`Mezcla registrada: ${texto}.`, 'ok'); }
 }
 
 async function envasar(p, sueltas, cajas) {
