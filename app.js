@@ -1233,7 +1233,7 @@ async function pintarArchivosPedido(id) {
       <span class="chico">${esc(pesoTxt(a.tamano))} · ${esc(quien(a.subido_por))} ${fecha(a.subido_en)}</span>
       ${abierto ? `<button type="button" class="cruz" data-quitar-arch="${a.id}" aria-label="Quitar ${esc(a.nombre)}">×</button>` : ''}</li>`).join('')}</ul>`
       : '<p class="nota">Este pedido no tiene archivos.</p>'}
-    ${abierto ? '<label class="caja-archivo chico-archivo">+ Agregar archivos (inbound, etiquetas, Excel…)<input type="file" id="archNuevo" multiple></label>' : ''}`;
+    ${abierto ? '<label class="caja-archivo chico-archivo">+ Agregar archivos (inbound, etiquetas…)<input type="file" id="archNuevo" multiple></label>' : ''}`;
   c.querySelectorAll('[data-bajar]').forEach((b) => { b.onclick = () => encolar(() => descargarArchivo(lista.find((a) => a.id === Number(b.dataset.bajar)))); });
   c.querySelectorAll('[data-quitar-arch]').forEach((b) => {
     b.onclick = () => encolar(async () => {
