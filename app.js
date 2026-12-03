@@ -389,8 +389,9 @@ function htmlPistola(texto, extra = '', debajo = '') {
   return `<div class="pistola">
     <label for="scan">${esc(texto)}</label>${extra}
     <div class="fila">
-      <input id="scan" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Esperando la pistola…">
-      <button type="button" class="sec" id="manual">Búsqueda manual</button>
+      <div class="combo"><input id="scan" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Esperando la pistola…">
+        <button type="button" class="flecha" id="todosProd" aria-label="Ver todos los productos" title="Ver todos los productos">▾</button></div>
+      <button type="button" class="sec mini" id="manual">Búsqueda manual</button>
     </div>
     <ul class="sugerencias" id="sugerencias"></ul>
     <div class="estado" id="estadoScan"></div>
@@ -414,6 +415,15 @@ function buscarProductos(q, filtro = null) {
     return toks.every((t) => palabras.some((w) => w.startsWith(t)) || (t.length >= 3 && texto.includes(t)));
   }).sort(ordenProductos).slice(0, 8);
 }
+// Todos los productos activos, en el orden de siempre (para la flechita del buscador)
+const todosLosProductos = (filtro = null) => [...E.productos.values()].filter((p) => p.activo && (!filtro || filtro(p))).sort(ordenProductos);
+// Pinta una lista de productos para tocar (sugerencias al escribir o, con todos = true, el listado completo con barra de desplazamiento)
+function listaProductos(ul, ps, alElegir, vacio, todos = false) {
+  ul.classList.toggle('todos', todos);
+  ul.innerHTML = ps.length ? ps.map((p) => `<li><button type="button" data-sug="${p.id}"><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i>${esc(p.nombre)}</button></li>`).join('')
+    : `<li class="chico">${esc(vacio)}</li>`;
+  ul.querySelectorAll('[data-sug]').forEach((b) => { b.onmousedown = (ev) => ev.preventDefault(); b.onclick = () => alElegir(E.productos.get(b.dataset.sug)); });
+}
 
 // alLeer(código): lo que hace la pantalla con un código. alElegir(producto): con un producto elegido por nombre (opcional).
 // filtro(producto): limita las sugerencias (ej.: solo lo que lleva el pedido).
@@ -426,18 +436,25 @@ function activarPistola(alLeer, alElegir = null, filtro = null) {
       : manual ? (alElegir ? 'Escribe el código y aprieta Enter, o el nombre del producto y elígelo.' : 'Escribe el código y aprieta Enter.') : '';
   };
   const sug = $('#sugerencias');
-  const limpiarSug = () => { if (sug) sug.innerHTML = ''; };
+  const limpiarSug = () => { if (sug) { sug.innerHTML = ''; sug.classList.remove('todos'); } };
   const salirManual = () => { manual = false; inp.setAttribute('inputmode', 'none'); inp.placeholder = 'Esperando la pistola…'; };
   const elegir = (p) => { inp.value = ''; limpiarSug(); salirManual(); encolar(() => alElegir(p)); inp.blur(); };
   const pintarSug = () => {
     if (!sug) return;
     const q = inp.value.trim();
     if (!alElegir || !/[a-zñ]/i.test(q)) { limpiarSug(); return; } // la pistola solo manda números: así no parpadea
-    const ps = buscarProductos(q, filtro);
-    sug.innerHTML = ps.length ? ps.map((p) => `<li><button type="button" data-sug="${p.id}">${esc(p.nombre)}</button></li>`).join('')
-      : `<li class="chico">${filtro ? 'Ningún producto de este pedido con ese nombre.' : 'Ningún producto con ese nombre.'}</li>`;
-    sug.querySelectorAll('[data-sug]').forEach((b) => { b.onmousedown = (ev) => ev.preventDefault(); b.onclick = () => elegir(E.productos.get(b.dataset.sug)); });
+    listaProductos(sug, buscarProductos(q, filtro), elegir, filtro ? 'Ningún producto de este pedido con ese nombre.' : 'Ningún producto con ese nombre.');
   };
+  // Flechita: despliega todos los productos (los que admite la pantalla), sin escribir nada
+  const todos = $('#todosProd');
+  if (todos) {
+    todos.classList.toggle('oculto', !alElegir);
+    todos.onmousedown = (ev) => ev.preventDefault();
+    todos.onclick = () => {
+      if (sug.classList.contains('todos')) { limpiarSug(); return; }
+      inp.value = ''; listaProductos(sug, todosLosProductos(filtro), elegir, 'No hay productos para elegir aquí.', true);
+    };
+  }
   const enfocar = () => {
     if ($('#scan') !== inp) return; // ya se cambió de pantalla
     const a = document.activeElement;
@@ -1925,10 +1942,10 @@ function pintarFactura() {
 
 PANTALLAS.retiro = async () => {
   E.ctx.carro = [];
-  app.innerHTML = guia('retiro_v3', [
+  app.innerHTML = guia('retiro_v4', [
     'Úsalo cuando alguien pasa a la sala y se lleva algo sin un pedido cargado.',
     'Pistolea cada frasco o caja que se lleva (sin código, con <b>Búsqueda manual</b>). En la lista puedes cambiar las cantidades.',
-    '<b>Miel líquida</b>: no tiene código. Toca <b>Búsqueda manual</b> y escribe "líquida".',
+    '<b>Miel líquida</b>: no tiene código. Toca <b>Búsqueda manual</b> y escribe "líquida", o elígela en la lista de la flechita ▾.',
     '¿Abrió una caja y se lleva solo algunos frascos? Pistolea la caja y, en su línea, toca <b>Solo algunos frascos</b>: escribe cuántos se lleva. El resto queda como frascos sueltos.',
     'Escribe quién lo retiró o para qué cliente y aprieta <b>Rebajar del stock</b>. ¿Te equivocaste? Toca <b>Deshacer</b>.',
   ]) + `${htmlPistola('Pistolea lo que se lleva')}
@@ -2004,13 +2021,13 @@ async function guardarRetiroManual() {
 // ───────── Stock ─────────
 
 PANTALLAS.stock = async () => {
-  app.innerHTML = guia('stock_v7', [
+  app.innerHTML = guia('stock_v8', [
     '<b>Disponibles en bodega</b>: lo que se puede vender, separado en frascos sueltos y cajas. No incluye lo que ya está en pedidos. Solo aparece lo que tiene stock.',
     '<b>Miel líquida</b>: los kilos de restos que quedan para calentar, por miel, y los frascos de líquida ya envasados.',
     '<b>Stock por retirar</b>: lo que ya tiene dueño, pedido por pedido: pendientes por armar y armados esperando retiro. Toca un pedido para abrirlo.',
     '<b>Tambores</b>: cuántos tambores cerrados (sin usar) hay de cada miel, y los abiertos.',
     '¿Un producto no cuadra (por ejemplo, se registró algo de más)? Toca <b>Corregir</b> en su fila, o el botón de arriba, y escribe lo que hay de verdad en la bodega. Para varios productos a la vez, usa el <b>Conteo de inventario</b>.',
-    '<b>Ingresar devolución</b>: cuando te devuelven productos que no se usaron. Suben el stock, pero no cuentan como envasado. Pistolea o busca cada producto (pueden ser varios), ajusta las cantidades y escribe quién devolvió. No pide clave.',
+    '<b>Ingresar devolución</b>: cuando te devuelven productos que no se usaron. Suben el stock, pero no cuentan como envasado. Una fila por producto con su cantidad: pistoléalo, escríbelo o elígelo con la flechita ▾; con <b>+ Agregar otro producto</b> sumas filas. Escribe quién devolvió. No pide clave.',
     'Si algo sale en rojo (negativo), hay que revisarlo.',
   ]) + `<div class="fila-botones"><button class="sec mini" id="refrescar">Actualizar</button><button class="mini" id="btnDevolucion">↪️ Ingresar devolución</button><button class="sec mini" id="btnCorregirStock">✎ Corregir stock</button><button class="sec mini" data-ir="conteo">Conteo de inventario</button></div>
   <div id="st"><p class="nota">Cargando…</p></div>`;
@@ -2062,82 +2079,114 @@ PANTALLAS.stock = async () => {
 };
 
 // Devolución (pedido de Berni, 03-12-2026): alguien le devuelve a la bodega productos que no usó. Suben el stock, no son envasado
-// y no piden clave. Varios productos de una vez, pistoleados o buscados, con quién devolvió.
-// La ventana maneja su propia pistola: no pasa por encolar(), que está esperando a que la ventana se cierre.
+// y no piden clave. Una fila por producto (se pistolea, se escribe o se elige con la flechita) con su cantidad; "+ Agregar otro
+// producto" suma filas hacia abajo. Pistolear un producto que ya está en otra fila le suma 1 a esa fila.
+// La ventana maneja su propia pistola: no pasa por encolar(), que quedaría esperando a que la ventana se cierre.
 async function ingresarDevolucion() {
-  const lineas = []; let manual = false;
   const nombres = [...new Set([...E.nombres.values(), 'Berni', 'Maida'])];
   const pr = dialogo({ titulo: '↪️ Ingresar devolución', aceptar: 'Sumar al stock',
-    html: `<div class="pistola"><label for="devScan">Pistolea lo que te devolvieron</label>
-      <div class="fila"><input id="devScan" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Esperando la pistola…">
-        <button type="button" class="sec" id="devManual">Búsqueda manual</button></div>
-      <ul class="sugerencias" id="devSug"></ul></div>
-      <div id="devLineas"></div>
-      <div class="dos-col"><label>¿Quién devolvió?<input class="dev-quien" list="devNombres" autocomplete="off" placeholder="Ej.: Berni"></label>
+    html: `<p class="chico">Una fila por producto: pistoléalo, escríbelo o elígelo con la flechita ▾, y pon cuántos devolvieron.</p>
+      <div class="dev-cab"><span>Producto</span><span>Cantidad</span><span></span><span></span></div>
+      <div id="devFilas"></div>
+      <button type="button" class="sec mini" id="devMas">+ Agregar otro producto</button>
+      <div class="dos-col dev-quien-fila"><label>¿Quién devolvió?<input class="dev-quien" list="devNombres" autocomplete="off" placeholder="Ej.: Berni"></label>
         <label>Nota (opcional)<input class="dev-nota" autocomplete="off" placeholder="Ej.: sobró de la feria"></label></div>
       <datalist id="devNombres">${nombres.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       <p class="chico">Suma al stock sin contar como envasado. Se puede deshacer.</p>`,
     alAceptar: (d) => ({ quien: d.querySelector('.dev-quien').value.trim(), nota: d.querySelector('.dev-nota').value.trim() }) });
   const caja = [...document.querySelectorAll('.dialogo')].pop();
-  const inp = caja.querySelector('#devScan'); const sug = caja.querySelector('#devSug'); const ok = caja.querySelector('.dlg-ok');
-  const quien = caja.querySelector('.dev-quien');
-  const validar = () => { ok.disabled = !lineas.some((l) => l.cantidad > 0) || !quien.value.trim(); };
-  const pintar = () => {
-    const d = caja.querySelector('#devLineas');
-    d.innerHTML = lineas.length ? `<table class="tabla compacta">${lineas.map((l, k) => { const p = E.productos.get(l.producto) || {};
-      const unidad = p.caja_controlada
-        ? `<select class="dev-uni" data-k="${k}" aria-label="Unidad"><option value="unidad" ${l.unidad === 'unidad' ? 'selected' : ''}>frascos</option><option value="caja" ${l.unidad === 'caja' ? 'selected' : ''}>cajas de ${p.uds_por_caja}</option></select>`
-        : esc(unidadDe(p)[1].replace('sueltas', 'frascos'));
-      return `<tr><td><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i>${esc(p.nombre)}</td>
-        <td class="num"><input type="number" min="0" inputmode="numeric" class="cant-carro dev-cant" data-k="${k}" value="${l.cantidad}" aria-label="Cantidad de ${esc(p.nombre)}"></td>
-        <td>${unidad}</td><td><button type="button" class="mini sec" data-quitar="${k}" aria-label="Quitar">×</button></td></tr>`; }).join('')}</table>`
-      : '<p class="nota">Todavía no hay nada. Pistolea o busca lo que te devolvieron.</p>';
-    d.querySelectorAll('.dev-cant').forEach((i) => { i.oninput = () => { lineas[Number(i.dataset.k)].cantidad = Math.max(0, parseInt(i.value, 10) || 0); validar(); }; });
-    d.querySelectorAll('.dev-uni').forEach((s) => { s.onchange = () => { lineas[Number(s.dataset.k)].unidad = s.value; juntar(); pintar(); }; });
-    d.querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => { lineas.splice(Number(b.dataset.quitar), 1); pintar(); inp.focus(); }; });
-    validar();
+  const cont = caja.querySelector('#devFilas'); const ok = caja.querySelector('.dlg-ok'); const quien = caja.querySelector('.dev-quien');
+  const filas = [];
+  const cantDe = (f) => parseInt(f.cant.value, 10);
+  const validar = () => {
+    const usadas = filas.filter((f) => f.producto || f.inp.value.trim());
+    ok.disabled = !usadas.length || !usadas.every((f) => f.producto && cantDe(f) >= 1 && cantDe(f) <= 999) || !quien.value.trim();
   };
-  // Si dos líneas quedan con el mismo producto y unidad, se suman en una
-  const juntar = () => { for (let i = lineas.length - 1; i > 0; i--) { const j = lineas.findIndex((x, k) => k < i && x.producto === lineas[i].producto && x.unidad === lineas[i].unidad);
-    if (j >= 0) { lineas[j].cantidad += lineas[i].cantidad; lineas.splice(i, 1); } } };
-  const sumar = (p, unidad) => {
-    const l = lineas.find((x) => x.producto === p.id && x.unidad === unidad);
-    if (l) l.cantidad += 1; else lineas.push({ producto: p.id, unidad, cantidad: 1 });
-    pitido(true); pintar();
+  // Fila vacía al final (para el siguiente producto); si no hay, se crea
+  const filaVacia = () => filas.find((f) => !f.producto && !f.inp.value.trim()) || nuevaFila();
+  const porCodigo = (f, cod) => {
+    const { p, tipo } = buscarCodigo(cod);
+    poner(f, p, tipo === 'caja' && p.caja_controlada ? 'caja' : 'unidad', true);
   };
-  const salirManual = () => { manual = false; inp.setAttribute('inputmode', 'none'); inp.placeholder = 'Esperando la pistola…'; sug.innerHTML = ''; };
-  const elegir = (p) => { inp.value = ''; salirManual(); sumar(p, 'unidad'); inp.blur(); setTimeout(() => inp.focus({ preventScroll: true }), 30); };
-  inp.addEventListener('input', () => {
-    const q = inp.value.trim();
-    if (!/[a-zñ]/i.test(q)) { sug.innerHTML = ''; return; }
-    const ps = buscarProductos(q);
-    sug.innerHTML = ps.length ? ps.map((p) => `<li><button type="button" data-sug="${p.id}">${esc(p.nombre)}</button></li>`).join('') : '<li class="chico">Ningún producto con ese nombre.</li>';
-    sug.querySelectorAll('[data-sug]').forEach((b) => { b.onmousedown = (ev) => ev.preventDefault(); b.onclick = () => elegir(E.productos.get(b.dataset.sug)); });
-  });
-  inp.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') { inp.value = ''; sug.innerHTML = ''; return; }
-    if (ev.key !== 'Enter' && ev.key !== 'Tab') return;
-    ev.preventDefault();
-    const v = inp.value.trim(); inp.value = ''; sug.innerHTML = '';
-    if (!v) return;
-    if (/[a-zñ]/i.test(v)) { const ps = buscarProductos(v); if (ps.length) elegir(ps[0]); return; }
-    try { const { p, tipo } = buscarCodigo(v); sumar(p, tipo === 'caja' && p.caja_controlada ? 'caja' : 'unidad'); } catch (e) { pitido(false); aviso(mensaje(e), 'error'); }
-    if (manual) salirManual();
-  });
-  inp.addEventListener('blur', () => setTimeout(() => { if (manual && document.activeElement !== inp) salirManual(); }, 150));
-  caja.querySelector('#devManual').onclick = () => { manual = true; inp.setAttribute('inputmode', 'text'); inp.placeholder = 'Código o producto (ej.: ulmo 500)'; inp.blur(); setTimeout(() => inp.focus(), 30); };
-  // Si la pistola escribe sin que el recuadro tenga el foco, los números van igual al recuadro
+  const poner = (f, p, unidad, pistola = false) => {
+    if (!p.caja_controlada) unidad = 'unidad';
+    const otra = pistola && filas.find((x) => x !== f && x.producto === p.id && x.unidad === unidad);
+    if (otra) { otra.cant.value = (cantDe(otra) || 0) + 1; f.inp.value = ''; f.producto = null; }
+    else {
+      f.producto = p.id; f.unidad = unidad; f.inp.value = p.nombre;
+      f.uni.innerHTML = p.caja_controlada ? `<option value="unidad">frascos</option><option value="caja">cajas de ${p.uds_por_caja}</option>` : '';
+      f.uni.value = unidad; f.uni.classList.toggle('oculto', !p.caja_controlada);
+      f.el.className = `dev-fila ${CLASE_VARIEDAD[p.variedad] || ''}`;
+    }
+    f.sug.innerHTML = ''; f.sug.classList.remove('todos');
+    pitido(true); validar();
+    if (pistola) filaVacia().inp.focus(); else { f.cant.focus(); f.cant.select(); }
+  };
+  function nuevaFila() {
+    const el = document.createElement('div'); el.className = 'dev-fila';
+    el.innerHTML = `<div class="dev-prod"><div class="combo"><input class="dev-p" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pistolea o escribe" aria-label="Producto">
+        <button type="button" class="flecha" aria-label="Ver todos los productos" title="Ver todos los productos">▾</button></div><ul class="sugerencias"></ul></div>
+      <input class="dev-c" type="number" min="1" max="999" inputmode="numeric" value="1" aria-label="Cantidad">
+      <select class="dev-u oculto" aria-label="Unidad"></select>
+      <button type="button" class="cruz" aria-label="Quitar esta fila">×</button>`;
+    const f = { el, producto: null, unidad: 'unidad', inp: el.querySelector('.dev-p'), cant: el.querySelector('.dev-c'), uni: el.querySelector('.dev-u'), sug: el.querySelector('.sugerencias') };
+    const elegir = (p) => poner(f, p, 'unidad');
+    f.inp.oninput = () => {
+      f.producto = null; f.el.className = 'dev-fila'; f.uni.classList.add('oculto');
+      const q = f.inp.value.trim();
+      if (/[a-zñ]/i.test(q)) listaProductos(f.sug, buscarProductos(q), elegir, 'Ningún producto con ese nombre.');
+      else { f.sug.innerHTML = ''; f.sug.classList.remove('todos'); }
+      validar();
+    };
+    f.inp.onkeydown = (ev) => {
+      if (ev.key === 'Escape') { f.sug.innerHTML = ''; f.sug.classList.remove('todos'); return; }
+      if (ev.key !== 'Enter' && !(ev.key === 'Tab' && f.inp.value.trim() && !f.producto)) return;
+      ev.preventDefault();
+      const v = f.inp.value.trim(); if (!v || f.producto) { if (f.producto) { f.cant.focus(); f.cant.select(); } return; }
+      if (/[a-zñ]/i.test(v)) { const ps = buscarProductos(v); if (ps.length) elegir(ps[0]); return; }
+      f.inp.value = '';
+      try { porCodigo(f, v); } catch (e) { pitido(false); aviso(mensaje(e), 'error'); }
+    };
+    el.querySelector('.flecha').onmousedown = (ev) => ev.preventDefault();
+    el.querySelector('.flecha').onclick = () => {
+      if (f.sug.classList.contains('todos')) { f.sug.innerHTML = ''; f.sug.classList.remove('todos'); return; }
+      listaProductos(f.sug, todosLosProductos(), elegir, 'No hay productos.', true);
+    };
+    f.cant.oninput = validar;
+    // Enter en la cantidad: pasa a la fila siguiente. Si la pistola escribió un código en la cantidad, se separa y va a otra fila.
+    f.cant.onkeydown = (ev) => {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      const v = f.cant.value.trim();
+      if (/^\d{6,}$/.test(v)) {
+        const cod = codigoDesde(v);
+        f.cant.value = v.length > cod.length ? v.slice(0, v.length - cod.length) : '1';
+        try { porCodigo(filaVacia(), cod); } catch (e) { pitido(false); aviso(mensaje(e), 'error'); }
+        validar(); return;
+      }
+      filaVacia().inp.focus();
+    };
+    f.uni.onchange = () => { f.unidad = f.uni.value; };
+    el.querySelector('.cruz').onclick = () => {
+      filas.splice(filas.indexOf(f), 1); el.remove();
+      if (!filas.length) nuevaFila(); validar();
+    };
+    cont.appendChild(el); filas.push(f);
+    return f;
+  }
+  caja.querySelector('#devMas').onclick = () => { filaVacia().inp.focus(); };
+  quien.oninput = validar;
+  // Si la pistola escribe sin que haya un campo con el foco, el código va a la fila vacía
   const teclas = (ev) => {
     const a = document.activeElement;
-    if (!document.body.contains(inp) || a === inp || (a && a.matches('input, select, textarea'))) return;
-    if (/^[0-9]$/.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { ev.preventDefault(); inp.value += ev.key; inp.focus({ preventScroll: true }); }
+    if (!document.body.contains(cont) || (a && a.matches('input, select, textarea'))) return;
+    if (/^[0-9]$/.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { ev.preventDefault(); const f = filaVacia(); f.inp.value += ev.key; f.inp.focus(); }
   };
   document.addEventListener('keydown', teclas);
-  quien.oninput = validar;
-  pintar(); inp.focus({ preventScroll: true });
+  nuevaFila().inp.focus(); validar();
   const r = await pr; document.removeEventListener('keydown', teclas);
   if (!r.ok) return;
-  const c = lineas.filter((l) => l.cantidad > 0);
+  const c = filas.filter((f) => f.producto && cantDe(f) >= 1).map((f) => ({ producto: f.producto, unidad: f.unidad, cantidad: cantDe(f) }));
   if (!c.length || !r.valor.quien) return;
   encolar(async () => {
     const texto = textoCarro(c);
