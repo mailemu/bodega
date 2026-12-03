@@ -911,7 +911,10 @@ function quitarDelBorrador(id) {
 function agregarAlBorrador(p, unidad, { juntar = true, activar = false } = {}) {
   const b = E.ctx.borrador;
   let l = juntar ? b.find((x) => x.p.id === p.id && x.unidad === unidad) : null;
-  if (l) l.n += 1; else { l = { id: ++E.logId, p, unidad, n: 1 }; b.unshift(l); }
+  if (l) l.n += 1; else {
+    l = { id: ++E.logId, p, unidad, n: 1 }; b.unshift(l);
+    if (E.pantalla === 'encajar' && (unidad === 'caja' || unidad === 'desarmar') && conLote(p)) l.lote = ''; // se elige en la lista (sugerido: el más antiguo)
+  }
   E.ctx.activa = activar ? l.id : null;
   pitido(true); pintarBorrador(); enfocarScan();
 }
@@ -927,6 +930,7 @@ async function guardarBorrador() {
   if (fallas.length) throw new Error(`${plural(fallas.length, 'línea no se guardó', 'líneas no se guardaron')} (siguen en la lista): ${mensaje(fallas[0].r.reason)}`);
   aviso(Cola.leer().length ? `Guardado en este aparato (${plural(b.length, 'línea', 'líneas')}): se sube solo cuando vuelva la señal.` : `Guardado: ${plural(b.length, 'línea', 'líneas')}.`, 'ok');
   if (E.pantalla === 'envasar') cargarTambores().then(pintarUsos).catch(() => null); // kilos al día, sin hacer esperar
+  cargarLotesSilencio(); // lo que queda en cada lote, al día para la próxima lista
 }
 
 // Panel de cantidad de Envasar: el último frasco pistoleado, con − y + (se guarda solo al pistolear el siguiente)
@@ -1080,6 +1084,7 @@ PANTALLAS.encajar = () => {
   ]) + htmlPistola('Pistolea la caja o la cajita del pack', '', htmlBorrador());
   E.ctx.borrador = []; E.ctx.activa = null; E.ctx.modo = 'encajar';
   prepararBorrador({ continuar: 'Continuar encajando', guardar: guardarEncajado });
+  cargarLotesSilencio().then(() => { if (E.pantalla === 'encajar') pintarBorrador(); });
   // Encajar o desarmar: cambia lo que hace la pistola. Lo que ya está en la lista se guarda tal cual.
   $('#modoEnc').querySelectorAll('[data-modo]').forEach((b) => {
     b.onclick = () => {
@@ -1130,12 +1135,12 @@ async function armarPack() {
 }
 async function guardarEncajado(l) {
   if (l.unidad === 'desarmar') {
-    const r = await rpc('op_desarmar', { p_producto: l.p.id, p_cajas: l.n });
-    avisosDe(r); registrar(true, `${l.p.nombre}: ${plural(l.n, 'caja desarmada', 'cajas desarmadas')} (+${l.n * l.p.uds_por_caja} frascos sueltos)`, { op: r.operacion });
+    const r = await rpc('op_desarmar', { p_producto: l.p.id, p_cajas: l.n, p_lote: pLote(l.lote) });
+    avisosDe(r); registrar(true, `${l.p.nombre}: ${plural(l.n, 'caja desarmada', 'cajas desarmadas')} (+${l.n * l.p.uds_por_caja} frascos sueltos)${l.lote ? ' · ' + textoLoteElegido(l.lote) : ''}`, { op: r.operacion });
     return;
   }
-  const r = l.unidad === 'pack' ? await rpc('op_armar_pack', { p_cantidad: l.n }) : await rpc('op_encajar', { p_producto: l.p.id, p_cajas: l.n });
-  avisosDe(r); registrar(true, `${l.p.nombre} +${plural(l.n, nombreUnidad(l, 1), nombreUnidad(l, 2))}`, { op: r.operacion });
+  const r = l.unidad === 'pack' ? await rpc('op_armar_pack', { p_cantidad: l.n }) : await rpc('op_encajar', { p_producto: l.p.id, p_cajas: l.n, p_lote: pLote(l.lote) });
+  avisosDe(r); registrar(true, `${l.p.nombre} +${plural(l.n, nombreUnidad(l, 1), nombreUnidad(l, 2))}${l.lote ? ' · ' + textoLoteElegido(l.lote) : ''}`, { op: r.operacion });
 }
 
 // ───────── Pedidos ─────────
@@ -1353,10 +1358,32 @@ async function cargarPedido(id) {
   const [p, l] = await Promise.all([
     consulta(sb.from('v_pedidos').select('*').eq('id', id).single()),
     consulta(sb.from('v_pedido_lineas').select('*').eq('pedido_id', id).order('orden')),
+    cargarLotesSilencio(),
   ]);
   if (E.pantalla !== 'preparar' || E.ctx.id !== id) return;
   E.ctx.pedido = p; E.ctx.lineas = l;
   pintarPedido();
+}
+
+// Lote con que se arma cada línea del pedido: lo elegido en su cajita, o el sugerido (el más antiguo con stock)
+function loteDeLinea(l, p) {
+  if (!l || !conLote(p)) return '';
+  return opcionesLote(p, l.unidad === 'caja' ? 'caja' : 'unidad', (E.ctx.loteLinea || {})[l.id]).valor;
+}
+function htmlLoteLinea(l) {
+  const p = E.productos.get(l.producto_id);
+  if (!conLote(p) || l.faltan <= 0 || E.ctx.pedido?.estado !== 'por_retirar') return '';
+  const o = opcionesLote(p, l.unidad === 'caja' ? 'caja' : 'unidad', (E.ctx.loteLinea || {})[l.id]);
+  return `<div class="lote-linea"><span class="chico">Lote</span><select class="sel-lote" data-lote-l="${l.id}" aria-label="Lote de ${esc(l.producto)}">${o.html}</select></div>`;
+}
+function activarLotesLinea(c) {
+  c.querySelectorAll('[data-lote-l]').forEach((s) => {
+    s.onchange = () => {
+      E.ctx.loteLinea = { ...(E.ctx.loteLinea || {}), [s.dataset.loteL]: s.value };
+      document.querySelectorAll(`[data-lote-l="${s.dataset.loteL}"]`).forEach((x) => { x.value = s.value; });
+      enfocarScan();
+    };
+  });
 }
 
 const tieneCodigo = (prod, unidad) => [...E.codigos.values()].some((c) => c.producto_id === prod && c.tipo === unidad);
@@ -1382,13 +1409,15 @@ function pintarPedido() {
     + ((p.reparto || []).length ? `<h4>Cuánto va a cada tienda</h4>${htmlReparto(p.reparto)}<p class="chico">La tabla de abajo es el total. Sepáralo así al embalar${p.reparto.some((t) => esPortal(t.tienda)) ? '; lo marcado con ⚠ lleva la etiqueta de Falabella' : ''}.</p>` : '');
   $('#notaPed').innerHTML = p.nota ? `📝 ${esc(p.nota)}` : '';
   $('#lineas').innerHTML = '<tr><th>Producto</th><th class="num">Pide</th><th class="num">Listo</th></tr>' + ls.map((l) =>
-    `<tr class="${l.faltan === 0 ? 'ok' : ''}"><td>${esc(l.producto)}</td><td class="num">${plural(l.cantidad, l.unidad === 'caja' ? 'caja' : 'unidad', l.unidad === 'caja' ? 'cajas' : 'unidades')}</td><td class="num">${l.preparado}</td></tr>`).join('');
+    `<tr class="${l.faltan === 0 ? 'ok' : ''}"><td>${esc(l.producto)}${htmlLoteLinea(l)}</td><td class="num">${plural(l.cantidad, l.unidad === 'caja' ? 'caja' : 'unidad', l.unidad === 'caja' ? 'cajas' : 'unidades')}</td><td class="num">${l.preparado}</td></tr>`).join('');
+  activarLotesLinea($('#lineas'));
 }
 
 async function preparar(id, p, unidad, desarmar = false, cantidad = 1) {
   let r;
+  const lote = loteDeLinea((E.ctx.lineas || []).find((x) => x.producto_id === p.id && x.unidad === unidad), p);
   try {
-    r = await rpc('op_preparar', { p_pedido: id, p_producto: p.id, p_unidad: unidad, p_cantidad: cantidad, p_desarmar: desarmar, p_encajar: false });
+    r = await rpc('op_preparar', { p_pedido: id, p_producto: p.id, p_unidad: unidad, p_cantidad: cantidad, p_desarmar: desarmar, p_encajar: false, p_lote: pLote(lote) });
   } catch (e) {
     if (e.codigo === 'FALTAN_SUELTAS' && !desarmar) {
       pitido(false);
