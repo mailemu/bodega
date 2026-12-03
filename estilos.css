@@ -454,3 +454,5 @@ span.falta { color: var(--mal); font-weight: 700; }
 button.btn-miel { background: var(--miel); color: #fff; border: 1.5px solid var(--miel); }
 .opciones.modo button[data-modo="desarmar"].elegida { background: var(--miel); border-color: var(--miel); }
 .opciones.modo button[data-modo="desarmar"]:not(.elegida) { border-color: var(--miel); color: #7a6413; }
+#notaPed:empty { display: none; }
+#notaPed { margin: -4px 0 8px; }

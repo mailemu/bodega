@@ -756,12 +756,12 @@ PANTALLAS.inicio = async () => {
 
 PANTALLAS.envasar = () => {
   E.ctx.borrador = []; E.ctx.activa = null;
-  app.innerHTML = guia('envasar_v5', [
-    'Revisa que cada variedad tenga su tambor en uso (abajo). Si no, ábrelo en <b>Tambores</b>. En esa lista de abajo ves el <b>lote de hoy</b> de cada tambor: es el que va en la etiqueta de abajo del frasco.',
-    'Pistolea el <b>frasco</b>: queda en la lista con cantidad 1. Si son más, cámbiala con <b>−</b> y <b>+</b> (o escribe el número) y toca <b>Listo</b>. Si pistoleas otro, sigue con el siguiente.',
+  app.innerHTML = guia('envasar_v6', [
+    'Revisa que cada miel tenga su tambor abierto en <b>Tambores en uso</b> (abajo); si no, ábrelo en <b>Tambores</b>. Ahí ves el <b>lote de hoy</b> de cada tambor: es el que va en la etiqueta de abajo del frasco.',
+    'Pistolea el <b>frasco</b>: entra con cantidad 1. Si son más, cámbiala con <b>−</b> y <b>+</b> (o escribe el número) y toca <b>Listo</b>.',
     'Las <b>cajas</b> se pistolean una por una: cada lectura suma una caja.',
-    'Lo que no tiene código (baldes): toca <b>Búsqueda manual</b>, escribe "balde" y elige la variedad.',
-    'Al terminar, toca <b>Guardar</b>: recién ahí se descuentan los kilos del tambor y se suma al stock. La <b>×</b> quita una línea antes de guardar. Guarda el mismo día que envasas, para que el lote cuadre.',
+    'Sin código (baldes): toca <b>Búsqueda manual ▾</b> y elige en la lista, o toca el recuadro y escribe (ej.: "balde").',
+    'Al terminar, toca <b>Guardar</b>: recién ahí se descuentan los kilos del tambor y se suma al stock. Guarda el mismo día que envasas, para que el lote cuadre. La <b>×</b> quita una línea.',
     'Si le echas miel de otro tambor al que estás envasando, toca <b>Eché miel de otro tambor</b> (abajo).',
     '<b>Miel líquida</b> (los restos calentados): toca <b>Envasar miel líquida</b>, elige la miel, el frasco y cuántos envasaste. Se descuenta de los restos de esa miel, no de un tambor.',
   ]) + `
@@ -1073,10 +1073,11 @@ async function guardarEncajado(l) {
 
 // Un pedido pasa por tres estados: PENDIENTE (cargado, por armar) → POR RETIRAR (armado y embalado) → RETIRADO (salió del stock)
 PANTALLAS.pedidos = async () => {
-  app.innerHTML = guia('pedidos_v4', [
-    '<b>Subir factura</b> o <b>Nuevo pedido</b> solo <b>cargan</b> el pedido: queda en <b>Pendientes</b>, por armar.',
-    'Cada pedido tiene dos opciones: <b>Armar pedido</b> (lo abres y pistoleas cada caja o frasco a medida que lo juntas; lo que no se pueda pistolear, con <b>Búsqueda manual</b>) y <b>Retirado</b> (cuando sale de la bodega; recién ahí se descuenta del stock).',
-    '<b>Retirado</b> se activa cuando el pedido está armado completo. Lo que sale sin un pedido cargado va por <b>Retiro manual</b>.',
+  app.innerHTML = guia('pedidos_v5', [
+    '<b>Nuevo pedido</b> o <b>Subir factura</b> solo <b>cargan</b> el pedido: queda en <b>Pendientes por armar</b> y todavía no toca el stock.',
+    'Cada pedido dice para quién es y la fecha en que se cargó; abajo, cuánto lleva y su nota.',
+    '<b>Armar pedido</b>: lo abres y pistoleas lo que vas juntando. Lo armado queda apartado: deja de aparecer en los disponibles de <b>Stock</b>.',
+    '<b>Retirado</b> se activa cuando el pedido está armado completo; ahí sale del stock de la bodega. Lo que sale sin un pedido cargado va por <b>Retiro manual</b>.',
   ]) + `<div class="fila-botones"><button class="sec" data-ir="pedido">+ Nuevo pedido</button><button class="sec" data-ir="factura">+ Subir factura</button></div>
   <div id="lista"><p class="nota">Cargando…</p></div>`;
   const [data, archs] = await Promise.all([
@@ -1090,8 +1091,8 @@ PANTALLAS.pedidos = async () => {
     return `<div class="pedido ${p.completo ? 'listo' : ''}">
       <button type="button" class="pedido-cabeza" data-ir="preparar" data-id="${p.id}">
       <b>${esc(p.etiqueta)}${nArch(p.id) ? ` <span class="chico">📎 ${plural(nArch(p.id), 'archivo', 'archivos')}</span>` : ''}</b>
-      <span>${resumenCant(p.cajas, p.unidades)}${p.nota ? ` · ${esc(p.nota)}` : ''}</span>
-      <span class="chico">Cargado por ${esc(quien(p.creado_por))} el ${fecha(p.creado_en)}</span>
+      <span>${resumenCant(p.cajas, p.unidades)}</span>
+      ${p.nota ? `<span class="chico">📝 ${esc(p.nota)}</span>` : ''}
       <span class="progreso">${p.completo ? 'Armado: listo para retirar' : `Armado ${prep} de ${total}`}</span></button>
       <div class="fila-botones pedido-acciones"><button type="button" class="${p.completo ? 'sec' : ''}" data-ir="preparar" data-id="${p.id}">📦 Armar pedido</button>
         <button type="button" class="${p.completo ? '' : 'sec'}" data-retirar="${p.id}" ${p.completo ? '' : 'disabled title="Primero hay que armarlo"'}>🚚 Retirado</button></div></div>`;
@@ -1109,26 +1110,31 @@ PANTALLAS.pedidos = async () => {
 PANTALLAS.preparar = async ({ id }) => {
   E.ctx.pend = null;
   app.innerHTML = `<h2 id="titPed">Cargando…</h2><p id="resPed" class="nota"></p>
-  <section class="tarjeta archivos oculto" id="archPed"></section>` + guia('preparar_v5', [
-    '<b>Armar pedido</b>: pistolea cada frasco o caja a medida que lo juntas. La línea avanza y te avisa si sobra o no está en el pedido.',
+  <section class="tarjeta archivos oculto" id="archPed"></section>` + guia('preparar_v6', [
+    '<b>Armar pedido</b>: pistolea cada frasco o caja a medida que lo juntas. La línea avanza y te avisa si sobra o no está en el pedido. Lo armado queda apartado en el stock.',
     'El <b>frasco</b> entra con cantidad 1: si son más, cámbiala con <b>−</b> y <b>+</b> (o escribe el número) y toca <b>Listo</b>. Si pistoleas otro, el anterior se graba con su cantidad.',
     'Las <b>cajas</b> se pistolean una por una: cada lectura es una caja.',
     '¿Necesitas sacar frascos de una caja cerrada? Toca <b>Desarmar una caja</b> (bajo el recuadro de la pistola): la caja pasa a frascos sueltos y después pistoleas solo los que lleva el pedido. Si faltan frascos sueltos, la app también te lo ofrece.',
-    'Sin pistola o si algo no tiene código: <b>+1</b> en la tabla o <b>Búsqueda manual</b>.',
-    '<b>Retirado</b>: cuando sale de la bodega. Se activa cuando el pedido está armado completo.',
+    'Sin pistola o si algo no tiene código: <b>Búsqueda manual ▾</b> muestra lo que lleva el pedido; tócalo para sumarlo.',
+    '<b>Retirado</b>: cuando sale de la bodega; ahí se descuenta del stock. Se activa cuando el pedido está armado completo.',
     'Si el pedido tiene <b>archivos</b> (inbound, etiquetas, Excel…), están arriba: tócalos para descargarlos.',
   ]) + `${htmlPistola('Armar pedido: pistolea cada frasco o caja', '', '<div id="pend"></div><p class="chico-accion"><button type="button" class="enlace chico" id="btnDesarmarPed">🔓 Desarmar una caja</button></p>')}
-  <section class="tarjeta"><h3>Lo que lleva el pedido</h3><div id="packsPed"></div><table class="tabla" id="lineas"></table></section>
+  <section class="tarjeta"><h3>Lo que lleva el pedido</h3><p class="chico" id="notaPed"></p><div id="packsPed"></div><table class="tabla" id="lineas"></table></section>
   <div class="separador-retiro"><button type="button" class="grande ancho" id="btnRetirar"><b>🚚 Retirado</b><span>Salió de la bodega: se descuenta del stock</span></button></div>
   <div class="fila-botones"><button type="button" class="sec mini oculto" id="btnEditarPed">Editar pedido</button><button type="button" class="sec mini oculto" id="btnCadena">Corregir cadena</button>
     <button type="button" class="peligro mini" id="btnAnularPed">Anular este pedido</button></div>`;
   E.sinGuardar = () => !!E.ctx.pend; E.continuar = 'Seguir armando';
   activarPistola((cod) => leerPreparar(id, cod),
-    async (p) => { // elegido por nombre: se usa la línea del pedido (unidades si las pide; si no, cajas)
+    async (p) => { // elegido en Búsqueda manual: se usa la línea del pedido; si pide cajas y frascos de lo mismo, se pregunta cuál
       const ls = (E.ctx.lineas || []).filter((l) => l.producto_id === p.id);
       if (!ls.length) throw new Error(`${p.nombre} no está en este pedido`);
-      const l = ls.find((x) => x.unidad === 'unidad') || ls[0];
-      await sumarAlPedido(id, p, l.unidad);
+      const faltan = ls.filter((l) => l.faltan > 0); const opciones = faltan.length ? faltan : ls;
+      let unidad = (opciones.find((x) => x.unidad === 'unidad') || opciones[0]).unidad;
+      if (opciones.length > 1) {
+        const r = await dialogo({ titulo: p.nombre, html: '<p>Este pedido lleva cajas y frascos sueltos de este producto. ¿Qué vas a sumar?</p>', aceptar: 'Una caja', cancelar: 'Un frasco' });
+        unidad = r.ok ? 'caja' : 'unidad';
+      }
+      await sumarAlPedido(id, p, unidad);
     }, (p) => (E.ctx.lineas || []).some((l) => l.producto_id === p.id));
   $('#btnRetirar').onclick = () => encolar(async () => { await grabarPend(id); await retirar(id); });
   $('#btnDesarmarPed').onclick = () => encolar(async () => { await grabarPend(id); await desarmarEnPedido(); });
@@ -1305,13 +1311,9 @@ function pintarPedido() {
   $('#packsPed').innerHTML = (p.destino === 'creado_en_chile' ? `<p class="recordatorio">📌 ${esc(RECORDATORIO_CECH)}</p>` : '')
     + ((p.packs || []).length ? `<p class="packs-pedido">🎁 <b>Packs:</b> ${esc(textoPacks(p.packs))}<br><span class="chico">Ya están sumados abajo, frasco por frasco. Júntalos así al embalar.</span></p>` : '')
     + ((p.reparto || []).length ? `<h4>Cuánto va a cada tienda</h4>${htmlReparto(p.reparto)}<p class="chico">La tabla de abajo es el total. Sepáralo así al embalar${p.reparto.some((t) => esPortal(t.tienda)) ? '; lo marcado con ⚠ lleva la etiqueta de Falabella' : ''}.</p>` : '');
-  $('#lineas').innerHTML = '<tr><th>Producto</th><th class="num">Pide</th><th class="num">Listo</th><th></th></tr>' + ls.map((l) =>
-    `<tr class="${l.faltan === 0 ? 'ok' : ''}"><td>${esc(l.producto)}</td><td class="num">${plural(l.cantidad, l.unidad === 'caja' ? 'caja' : 'unidad', l.unidad === 'caja' ? 'cajas' : 'unidades')}</td><td class="num">${l.preparado}</td>
-     <td>${abierto && !tieneCodigo(l.producto_id, l.unidad) && l.faltan > 0 ? `<button type="button" class="mini" data-linea="${l.id}">+1</button>` : ''}</td></tr>`).join('');
-  $('#lineas').querySelectorAll('[data-linea]').forEach((b) => {
-    const l = ls.find((x) => x.id === Number(b.dataset.linea));
-    b.onclick = () => encolar(() => sumarAlPedido(p.id, E.productos.get(l.producto_id), l.unidad));
-  });
+  $('#notaPed').innerHTML = p.nota ? `📝 ${esc(p.nota)}` : '';
+  $('#lineas').innerHTML = '<tr><th>Producto</th><th class="num">Pide</th><th class="num">Listo</th></tr>' + ls.map((l) =>
+    `<tr class="${l.faltan === 0 ? 'ok' : ''}"><td>${esc(l.producto)}</td><td class="num">${plural(l.cantidad, l.unidad === 'caja' ? 'caja' : 'unidad', l.unidad === 'caja' ? 'cajas' : 'unidades')}</td><td class="num">${l.preparado}</td></tr>`).join('');
 }
 
 async function preparar(id, p, unidad, desarmar = false, cantidad = 1) {
@@ -1544,13 +1546,13 @@ PANTALLAS.pedido = async ({ id } = {}) => {
     return `<div><h4>${etiqueta}</h4><table class="tabla compacta">${g === 300 ? filaPack(PACKS[0]) : ''}${mez.map(filaPack).join('')}
       ${una.length ? `<tr><th colspan="2" class="sub">Una variedad</th></tr>${una.map(filaPack).join('')}` : ''}</table></div>`;
   };
-  app.innerHTML = (id ? '<p class="aviso-inicio" id="npEditando">Cargando el pedido…</p>' : '') + guia('pedido_v6', [
+  app.innerHTML = (id ? '<p class="aviso-inicio" id="npEditando">Cargando el pedido…</p>' : '') + guia('pedido_v7', [
     'Elige a quién va el pedido.',
     'Para <b>Mercado Libre</b>, sube el PDF del envío a Full (el inbound, que la Pipa llama listado de productos): la app reconoce los productos y packs y los agrega. Ahí mismo sube las <b>etiquetas de bultos</b> y los <b>códigos y frágil</b>, cada uno en su lugar.',
     'Para <b>Creado en Chile</b>, sube su Excel: la app suma lo de todas las tiendas y guarda cuánto va a cada una.',
     'En cualquier pedido puedes adjuntar archivos para la Pipa en la misma sección: ella los descarga al armar.',
     'En <b>Berni</b> y <b>Cliente</b> puedes pistolear o elegir en <b>Búsqueda manual ▾</b>: cada producto aparece bajo la pistola con sus casillas de cajas y unidades, para escribir la cantidad. También puedes escribir las cantidades en <b>Productos</b> y en <b>Packs</b>. Los packs se convierten solos en frascos y abajo ves el total. Las secciones se pueden cerrar sin perder lo escrito.',
-    'Crear el pedido solo lo <b>carga</b>: queda pendiente en <b>Pedidos</b>, por armar, y su stock queda apartado.',
+    'Crear el pedido solo lo <b>carga</b>: queda pendiente en <b>Pedidos</b>, por armar. Todavía no aparta stock: eso pasa cuando se arma.',
   ]) + `<section class="tarjeta"><h3>¿A quién va?</h3><div id="npDestino"></div></section>
   <div id="npArchivo"></div>
   <details class="tarjeta desplegable" id="secProd" open><summary><b>Productos</b> <span class="chico" id="sumProd"></span></summary>
@@ -1975,10 +1977,9 @@ function pintarFactura() {
 
 PANTALLAS.retiro = async () => {
   E.ctx.carro = [];
-  app.innerHTML = guia('retiro_v4', [
+  app.innerHTML = guia('retiro_v5', [
     'Úsalo cuando alguien pasa a la sala y se lleva algo sin un pedido cargado.',
-    'Pistolea cada frasco o caja que se lleva (sin código, con <b>Búsqueda manual</b>). En la lista puedes cambiar las cantidades.',
-    '<b>Miel líquida</b>: no tiene código. Toca <b>Búsqueda manual</b> y escribe "líquida", o elígela en la lista de la flechita ▾.',
+    'Pistolea cada frasco o caja que se lleva; lo que no tiene código (como la miel líquida), elígelo en <b>Búsqueda manual ▾</b>. En la lista puedes cambiar las cantidades.',
     '¿Abrió una caja y se lleva solo algunos frascos? Pistolea la caja y, en su línea, toca <b>Solo algunos frascos</b>: escribe cuántos se lleva. El resto queda como frascos sueltos.',
     'Escribe quién lo retiró o para qué cliente y aprieta <b>Rebajar del stock</b>. ¿Te equivocaste? Toca <b>Deshacer</b>.',
   ]) + `${htmlPistola('Pistolea lo que se lleva')}
@@ -2054,10 +2055,10 @@ async function guardarRetiroManual() {
 // ───────── Stock ─────────
 
 PANTALLAS.stock = async () => {
-  app.innerHTML = guia('stock_v8', [
-    '<b>Disponibles en bodega</b>: lo que se puede vender, separado en frascos sueltos y cajas. No incluye lo que ya está en pedidos. Solo aparece lo que tiene stock.',
+  app.innerHTML = guia('stock_v9', [
+    '<b>Disponibles en bodega</b>: lo que se puede vender, separado en frascos sueltos y cajas. No incluye lo ya armado en pedidos por retirar (lo cargado y sin armar todavía cuenta como disponible). Solo aparece lo que tiene stock.',
     '<b>Miel líquida</b>: los kilos de restos que quedan para calentar, por miel, y los frascos de líquida ya envasados.',
-    '<b>Stock por retirar</b>: lo que ya tiene dueño, pedido por pedido: pendientes por armar y armados esperando retiro. Toca un pedido para abrirlo.',
+    '<b>Stock por retirar</b>: los pedidos cargados, uno por uno: por armar (aún no apartan stock) y armados esperando retiro (ya apartados). Toca un pedido para abrirlo.',
     '<b>Tambores</b>: cuántos tambores cerrados (sin usar) hay de cada miel, y los abiertos.',
     '¿Un producto no cuadra (por ejemplo, se registró algo de más)? Toca <b>Corregir</b> en su fila, o el botón de arriba, y escribe lo que hay de verdad en la bodega. Para varios productos a la vez, usa el <b>Conteo de inventario</b>.',
     '<b>Ingresar devolución</b>: cuando te devuelven productos que no se usaron. Suben el stock, pero no cuentan como envasado. Una fila por producto con su cantidad: pistoléalo, escríbelo o elígelo con la flechita ▾; con <b>+ Agregar otro producto</b> sumas filas. Escribe quién devolvió. No pide clave.',
@@ -2261,12 +2262,12 @@ async function corregirStock(id, s) {
       <div class="dos-col"><label class="cs-lbl-cajas">Cajas en la bodega<input class="cs-cajas" type="number" min="0" inputmode="numeric"></label>
         <label><span class="cs-lbl-sueltas">Frascos sueltos en la bodega</span><input class="cs-sueltas" type="number" min="0" inputmode="numeric"></label></div>
       <label>¿Por qué? <input class="cs-nota" autocomplete="off" placeholder="Ej.: se registraron de más"></label>
-      <p class="chico">Cuenta todo lo que hay físicamente, también lo apartado para pedidos que aún no retiran.</p>`,
+      <p class="chico">Cuenta todo lo que hay físicamente, también lo ya armado para pedidos que aún no retiran.</p>`,
     alAceptar: (d) => ({ id: d.querySelector('.cs-prod').value, cajas: d.querySelector('.cs-cajas').value, sueltas: d.querySelector('.cs-sueltas').value, nota: d.querySelector('.cs-nota').value.trim() }) });
   const caja = [...document.querySelectorAll('.dialogo')].pop();
   const pintar = () => {
     const x = s.find((y) => y.id === caja.querySelector('.cs-prod').value);
-    caja.querySelector('.cs-tiene').textContent = `La app tiene en la bodega: ${textoStock(x, x.sueltas, x.cajas)}${x.comp_sueltas || x.comp_cajas ? ' (incluye lo apartado en pedidos)' : ''}.`;
+    caja.querySelector('.cs-tiene').textContent = `La app tiene en la bodega: ${textoStock(x, x.sueltas, x.cajas)}${x.comp_sueltas || x.comp_cajas ? ' (incluye lo armado en pedidos por retirar)' : ''}.`;
     caja.querySelector('.cs-lbl-cajas').classList.toggle('oculto', !x.caja_controlada);
     caja.querySelector('.cs-cajas').value = x.caja_controlada ? x.cajas : '';
     caja.querySelector('.cs-sueltas').value = x.sueltas;
@@ -2774,8 +2775,8 @@ function abrirGrupo(i, boton) {
 // ───────── Conteo de inventario ─────────
 
 PANTALLAS.conteo = async () => {
-  app.innerHTML = guia('conteo', [
-    'Cuenta lo que hay <b>físicamente</b> en la bodega y escríbelo aquí, incluido lo que ya está apartado para pedidos o facturas que aún no retiran. Si es la primera vez, esto crea el inventario inicial.',
+  app.innerHTML = guia('conteo_v2', [
+    'Cuenta lo que hay <b>físicamente</b> en la bodega y escríbelo aquí, incluido lo ya armado para pedidos que aún no retiran.',
     'Deja en blanco lo que no contaste (queda como está). Si lo contaste y no hay, escribe <b>0</b>.',
     'Aprieta <b>Revisar</b>: la app te muestra qué va a cambiar. Al guardar, corrige solo la diferencia (se puede deshacer en el Historial).',
     'Los tambores no van aquí: se registran en <b>Tambores</b> con los kilos que les quedan.',
@@ -2933,7 +2934,8 @@ async function pintarAvisosCel() {
 }
 
 PANTALLAS.config = async () => {
-  app.innerHTML = guia('config', [
+  app.innerHTML = guia('config_v2', [
+    '<b>Avisos en este celular</b>: activa las notificaciones de pedidos listos para retirar y elige de qué tipos de pedido.',
     'Cambia el nombre de un producto o de un tambor y aprieta <b>Guardar</b> en esa fila.',
     'El nombre nuevo se ve en toda la app, también en el historial. Los códigos de barra no cambian.',
   ]) + `<section class="tarjeta"><h3>🔔 Avisos en este celular</h3><div id="cfgAvisos"><p class="nota">Revisando…</p></div></section>
