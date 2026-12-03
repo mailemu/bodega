@@ -1074,13 +1074,14 @@ PANTALLAS.encajar = () => {
   const encajables = [...E.productos.values()].filter((p) => p.activo && (p.caja_controlada || p.id === 'pack'));
   const conCaja = encajables.filter((p) => p.caja_controlada);
   app.innerHTML = `<div class="opciones modo" id="modoEnc"><button type="button" data-modo="encajar" class="elegida">📦 Encajar</button><button type="button" data-modo="desarmar">🔓 Desarmar caja</button></div>
-  <p class="nota oculto" id="notaDesarmar">Para sacar frascos de una caja ya armada (un encargo o un pack regalo): pistolea la caja (o elígela en <b>Búsqueda manual</b>) y toca <b>Guardar</b>. La caja se descuenta y sus frascos pasan a sueltos; después regístralos donde vayan (pedido, retiro manual o pack).</p>` + guia('encajar_v4', [
+  <p class="nota oculto" id="notaDesarmar">Para sacar frascos de una caja ya armada (un encargo o un pack regalo): pistolea la caja (o elígela en <b>Búsqueda manual</b>) y toca <b>Guardar</b>. La caja se descuenta y sus frascos pasan a sueltos; después regístralos donde vayan (pedido, retiro manual o pack).</p>` + guia('encajar_v5', [
     '<b>Cajas de 12</b> (300 y 550 g): junta 12 frascos sueltos del mismo producto en su caja y pistolea el <b>código de la caja</b>, no el del frasco.',
     '<b>Packs 3 × 300 g</b>: arma la cajita con 1 frasco de Ulmo, 1 de Bosque Nativo y 1 de Quillay de 300 g y pistolea el <b>código de la cajita</b>.',
     '<b>Cajas de 10</b> (500 g y 1 kg) y cualquier caja sin código o sin etiqueta: toca <b>Búsqueda manual ▾</b> y elige la caja en la lista (ej.: "Ulmo 1 kg – caja de 10"). Cada vez que la eliges suma una caja. También puedes tocar el recuadro y escribir el nombre.',
     'Lo que pistoleas queda en la lista; con <b>−</b> y <b>+</b> corriges la cantidad y la <b>×</b> quita una línea.',
     'Al terminar, toca <b>Guardar</b>: cada caja suma 1 caja al stock y descuenta sus frascos sueltos (12 o 10; el pack, 1 de cada variedad).',
     '¿Vas a sacar frascos de una caja ya armada? Arriba elige <b>Desarmar caja</b> y pistolea la caja: al guardar, sus frascos pasan a sueltos.',
+    '<b>Lote</b>: cada línea trae su cajita con el lote (sugerido: el más antiguo con frascos sueltos). Si encajaste de otro lote, ábrela y elígelo. ¿Cajas de dos lotes? Toca <b>+ otro lote</b> y reparte las cajas entre las dos líneas. Al desarmar, elige el lote de la etiqueta de la caja.',
   ]) + htmlPistola('Pistolea la caja o la cajita del pack', '', htmlBorrador());
   E.ctx.borrador = []; E.ctx.activa = null; E.ctx.modo = 'encajar';
   prepararBorrador({ continuar: 'Continuar encajando', guardar: guardarEncajado });
@@ -1185,7 +1186,7 @@ PANTALLAS.preparar = async ({ id }) => {
   E.ctx.loteLinea = {};
   E.ctx.pend = null;
   app.innerHTML = `<h2 id="titPed">Cargando…</h2><p id="resPed" class="nota"></p>
-  <section class="tarjeta archivos oculto" id="archPed"></section>` + guia('preparar_v6', [
+  <section class="tarjeta archivos oculto" id="archPed"></section>` + guia('preparar_v7', [
     '<b>Armar pedido</b>: pistolea cada frasco o caja a medida que lo juntas. La línea avanza y te avisa si sobra o no está en el pedido. Lo armado queda apartado en el stock.',
     'El <b>frasco</b> entra con cantidad 1: si son más, cámbiala con <b>−</b> y <b>+</b> (o escribe el número) y toca <b>Listo</b>. Si pistoleas otro, el anterior se graba con su cantidad.',
     'Las <b>cajas</b> se pistolean una por una: cada lectura es una caja.',
@@ -1193,6 +1194,7 @@ PANTALLAS.preparar = async ({ id }) => {
     'Sin pistola o si algo no tiene código: <b>Búsqueda manual ▾</b> muestra lo que lleva el pedido; tócalo para sumarlo.',
     '<b>Retirado</b>: cuando sale de la bodega; ahí se descuenta del stock. Se activa cuando el pedido está armado completo.',
     'Si el pedido tiene <b>archivos</b> (inbound, etiquetas, Excel…), están arriba: tócalos para descargarlos.',
+    '<b>Lote</b>: cada producto que falta trae su cajita con el lote y lo que queda de cada uno (ej.: «043022026 · 18 sueltos»). Viene el más antiguo; si usas otro (por ejemplo, unos frascos huachos), elígelo antes de pistolear. Lo pistoleado se descuenta de ese lote.',
   ]) + `${htmlPistola('Armar pedido: pistolea cada frasco o caja', '', '<div id="pend"></div><p class="chico-accion"><button type="button" class="enlace chico" id="btnDesarmarPed">🔓 Desarmar una caja</button></p>')}
   <section class="tarjeta"><h3>Lo que lleva el pedido</h3><p class="chico" id="notaPed"></p><div id="packsPed"></div><table class="tabla" id="lineas"></table></section>
   <div class="separador-retiro"><button type="button" class="grande ancho" id="btnRetirar"><b>🚚 Retirado</b><span>Salió de la bodega: se descuenta del stock</span></button></div>
@@ -2091,10 +2093,11 @@ function pintarFactura() {
 PANTALLAS.retiro = async () => {
   E.ctx.carro = [];
   cargarLotesSilencio().then(() => { if (E.pantalla === 'retiro') pintarCarro(); });
-  app.innerHTML = guia('retiro_v5', [
+  app.innerHTML = guia('retiro_v6', [
     'Úsalo cuando alguien pasa a la sala y se lleva algo sin un pedido cargado.',
     'Pistolea cada frasco o caja que se lleva; lo que no tiene código (como la miel líquida), elígelo en <b>Búsqueda manual ▾</b>. En la lista puedes cambiar las cantidades.',
     '¿Abrió una caja y se lleva solo algunos frascos? Pistolea la caja y, en su línea, toca <b>Solo algunos frascos</b>: escribe cuántos se lleva. El resto queda como frascos sueltos.',
+    'Cada línea tiene su <b>lote</b> (viene el más antiguo): elige el de la etiqueta. Si se lleva de dos lotes, toca <b>+ otro lote</b>.',
     'Escribe quién lo retiró o para qué cliente y aprieta <b>Rebajar del stock</b>. ¿Te equivocaste? Toca <b>Deshacer</b>.',
   ]) + `${htmlPistola('Pistolea lo que se lleva')}
   <section class="tarjeta"><h3>Lo que se lleva</h3><div id="carro"></div></section>
@@ -2186,13 +2189,14 @@ async function guardarRetiroManual() {
 // ───────── Stock ─────────
 
 PANTALLAS.stock = async () => {
-  app.innerHTML = guia('stock_v9', [
+  app.innerHTML = guia('stock_v10', [
     '<b>Disponibles en bodega</b>: lo que se puede vender, separado en frascos sueltos y cajas. No incluye lo ya armado en pedidos por retirar (lo cargado y sin armar todavía cuenta como disponible). Solo aparece lo que tiene stock.',
     '<b>Miel líquida</b>: los kilos de restos que quedan para calentar, por miel, y los frascos de líquida ya envasados.',
     '<b>Stock por retirar</b>: los pedidos cargados, uno por uno: por armar (aún no apartan stock) y armados esperando retiro (ya apartados). Toca un pedido para abrirlo.',
     '<b>Tambores</b>: cuántos tambores cerrados (sin usar) hay de cada miel, y los abiertos.',
     '¿Un producto no cuadra (por ejemplo, se registró algo de más)? Toca <b>Corregir</b> en su fila, o el botón de arriba, y escribe lo que hay de verdad en la bodega. Para varios productos a la vez, usa el <b>Conteo de inventario</b>.',
-    '<b>Ingresar devolución</b>: cuando te devuelven productos que no se usaron. Suben el stock, pero no cuentan como envasado. Una fila por producto con su cantidad: pistoléalo, escríbelo o elígelo con la flechita ▾; con <b>+ Agregar otro producto</b> sumas filas. Escribe quién devolvió. No pide clave.',
+    '<b>Ingresar devolución</b>: cuando te devuelven productos que no se usaron. Suben el stock, pero no cuentan como envasado. Una fila por producto con su cantidad: pistoléalo, escríbelo o elígelo con la flechita ▾; con <b>+ Agregar otro producto</b> sumas filas. En las mieles, elige el lote de la etiqueta (o «Sin lote»). Escribe quién devolvió. No pide clave.',
+    '<b>Por lote</b> (tócalo para abrirlo): cuánto queda de cada producto en cada lote. Para corregir, <b>Corregir stock</b>: en las mieles se escribe lo que hay de cada lote (cajas y sueltos) y con <b>+ agregar lote</b> sumas uno que falta. «Sin lote» es lo que había antes de los lotes.',
     'Si algo sale en rojo (negativo), hay que revisarlo.',
   ]) + `<div class="fila-botones"><button class="sec mini" id="refrescar">Actualizar</button><button class="mini" id="btnDevolucion">↪️ Ingresar devolución</button><button class="sec mini" id="btnCorregirStock">✎ Corregir stock</button><button class="sec mini" data-ir="conteo">Conteo de inventario</button></div>
   <div id="st"><p class="nota">Cargando…</p></div>`;
@@ -2243,6 +2247,7 @@ PANTALLAS.stock = async () => {
   <section class="tarjeta"><h3>Tambores</h3>${htmlResumenTambores(t)}<p class="chico">${enlazar('Detalle de cada tambor en <b>Tambores</b>.')}</p></section>`;
   c.querySelectorAll('[data-corregir]').forEach((b) => { b.onclick = () => encolar(() => corregirStock(b.dataset.corregir, s)); });
   c.querySelectorAll('[data-restos]').forEach((b) => { b.onclick = () => encolar(() => corregirRestos(restos.find((r) => r.variedad === b.dataset.restos))); });
+  const pl = $('#stLotes'); if (pl) pl.addEventListener('toggle', () => guardar('stock_lotes', pl.open ? '1' : '0'));
 };
 
 // Stock por lote (plegable): de cada producto, lo disponible en cada lote, del más antiguo al más nuevo
@@ -2746,8 +2751,8 @@ const claveDia = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
 
 PANTALLAS.historial = async () => {
   E.ctx.mes = E.ctx.mes || 0; // 0 = este mes, 1 = el anterior…
-  app.innerHTML = guia('historial_v5', [
-    '<b>Buscar un lote</b>: escribe el número de la etiqueta de abajo del frasco (ej.: 0152012026) y la app te dice cuándo se envasó, cuándo vence y de qué tambor salió. Con <b>¿A quién se fue?</b> ves a qué pedidos o retiros pudieron llegar sus frascos.',
+  app.innerHTML = guia('historial_v6', [
+    '<b>Buscar un lote</b>: escribe el número de la etiqueta de abajo del frasco (ej.: 0152012026) y la app te dice cuándo se envasó, cuándo vence y de qué tambor salió. Toca la ficha para ir a ese día en el calendario. Con <b>¿A quién se fue?</b> ves a qué pedidos y retiros salieron sus frascos, lo armado por retirar y lo que queda en la bodega.',
     'El calendario muestra el mes. Cada día tiene un circulito por actividad, con el color de la leyenda de abajo.',
     '<b>Toca un día</b> para ver su detalle (tócalo de nuevo para cerrarlo). Las acciones seguidas van juntas (si se encajaron 9 cajas, es un solo registro); tócalas para ver cada una.',
     'Bajo el calendario están los kilos envasados del mes y, más abajo, el detalle por variedad y por producto.',
@@ -2771,6 +2776,7 @@ PANTALLAS.historial = async () => {
 };
 
 // Lote → fecha de envasado, vencimiento, tambor y lo que se envasó ese día. Si no hay uno exacto, muestra los que empiezan igual.
+// Tocar la ficha lleva al calendario, a ese día de envasado, con su detalle abierto abajo.
 async function buscarLote() {
   const q = String($('#qLote').value || '').replace(/\D/g, ''); const c = $('#resLote');
   if (q.length < 3) { c.innerHTML = '<p class="error">Escribe el número de lote (solo números).</p>'; return; }
@@ -2779,32 +2785,57 @@ async function buscarLote() {
   const exacto = filas.length > 0;
   if (!exacto) filas = await consulta(sb.from('v_lotes').select('*').like('lote', `${q}%`).order('dia', { ascending: false }).limit(10));
   if (!$('#resLote')) return;
-  const fechaLarga = (d) => { const x = new Date(d + 'T12:00:00'); return `${DIAS[x.getDay()]} ${x.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' })}`; };
-  const ficha = (l) => `<div class="ficha-lote ${CLASE_VARIEDAD[l.variedad] || ''}">
-    <p>${htmlLote(l.lote)} · <b>${VARIEDADES[l.variedad]}</b>, tambor n.º ${l.numero} (cosecha ${MESES[l.cosecha_mes - 1]} ${l.cosecha_anio})${l.identificacion ? ` · ${esc(l.identificacion)}` : ''}</p>
-    <p>Envasado el <b>${fechaLarga(l.dia)}</b> (día ${l.dia_n} de ese tambor) · Vence el <b>${fechaLarga(l.vence)}</b></p>
-    <p class="chico">Ese día se envasó: ${(l.detalle || []).map((d) => `${num(d.unidades)} × ${esc((E.productos.get(d.producto) || {}).nombre || d.producto)}`).join(', ')} (${num(l.kg)} kg)</p>
-    <p><button type="button" class="sec mini" data-traz="${esc(l.lote)}">📍 ¿A quién se fue?</button></p><div class="traz" data-traz-res="${esc(l.lote)}"></div></div>`;
+  const fechaLarga = (d) => { const x = new Date(String(d).slice(0, 10) + 'T12:00:00'); return `${DIAS[x.getDay()]} ${fechaCorta(d)}`; };
+  const origen = (l) => (l.tambor_id ? `tambor n.º ${esc(l.numero)} (cosecha ${MESES[l.cosecha_mes - 1]} ${l.cosecha_anio})${l.identificacion ? ` · ${esc(l.identificacion)}` : ''}` : 'lote agregado a mano');
+  const ficha = (l) => {
+    const info = `<p>${htmlLote(l.lote)} · <b>${VARIEDADES[l.variedad]}</b>, ${origen(l)}</p>
+      <p>Envasado el <b>${fechaLarga(l.dia)}</b>${l.dia_n ? ` (día ${l.dia_n} de ese tambor)` : ''} · Vence el ${fechaCorta(l.vence)}</p>
+      ${(l.detalle || []).length ? `<p class="chico">Ese día se envasó: ${l.detalle.map((d) => `${num(d.unidades)} × ${esc((E.productos.get(d.producto) || {}).nombre || d.producto)}`).join(', ')} (${num(l.kg)} kg)</p>` : ''}
+      ${l.nota ? `<p class="chico">📝 ${esc(l.nota)}</p>` : ''}`;
+    return `<div class="ficha-lote ${CLASE_VARIEDAD[l.variedad] || ''}">
+      ${l.tambor_id ? `<button type="button" class="ficha-ir" data-ir-dia="${esc(String(l.dia).slice(0, 10))}" data-ir-lote="${esc(l.lote)}">${info}<span class="chico ver">📅 Ver ese día en el calendario ›</span></button>` : info}
+      <p><button type="button" class="sec mini" data-traz="${l.id}">📍 ¿A quién se fue?</button></p><div class="traz" data-traz-res="${l.id}"></div></div>`;
+  };
   c.innerHTML = filas.length ? (exacto ? '' : `<p class="nota">No hay un lote exacto ${esc(q)}. ${filas.length === 1 ? 'Este empieza igual' : 'Estos empiezan igual'}:</p>`) + filas.map(ficha).join('')
-    : `<p class="error">No encontré el lote ${esc(q)}.</p><p class="chico">Revisa el número. Los lotes existen desde que el tambor tiene número y cosecha en la app; lo envasado antes de usar la app no aparece.</p>`;
-  c.querySelectorAll('[data-traz]').forEach((b) => { b.onclick = () => encolar(() => trazarLote(b.dataset.traz)); });
+    : `<p class="error">No encontré el lote ${esc(q)}.</p><p class="chico">Revisa el número. Los lotes existen desde que el tambor tiene número y cosecha en la app; uno de antes se puede agregar a mano en Configuración.</p>`;
+  c.querySelectorAll('[data-traz]').forEach((b) => { b.onclick = () => encolar(() => trazarLote(Number(b.dataset.traz))); });
+  c.querySelectorAll('[data-ir-dia]').forEach((b) => { b.onclick = () => encolar(() => irAlEnvasado(b.dataset.irDia, b.dataset.irLote)); });
+}
+// Salta el calendario al mes y día del envasado y abre el envasado de ese lote
+async function irAlEnvasado(dia, lote) {
+  const [a, m] = dia.split('-').map(Number); const hoy = new Date();
+  E.ctx.mes = Math.max(0, (hoy.getFullYear() - a) * 12 + (hoy.getMonth() + 1 - m));
+  E.ctx.diaSel = dia; E.ctx.abrirLote = lote;
+  await pintarHistorial();
+  if (!(E.ctx.porDia && E.ctx.porDia.has(dia))) aviso('Ese día no tiene registros en el historial.');
 }
 
-// Trazabilidad: las cajas no traen el lote, así que la app estima a quién llegaron los frascos de un lote con lo que sabe:
-// cuánto había antes de envasarlo y cada salida desde ese día. Sin trabajo extra para la Pipa.
-async function trazarLote(lote) {
-  const c = app.querySelector(`[data-traz-res="${lote}"]`); if (!c) return;
+// ¿A quién se fue? Desde los lotes (03-12-2026) cada frasco y caja lleva su lote, así que es exacto:
+// las salidas con fecha y destino, lo armado esperando retiro y lo que queda en la bodega.
+const TIPO_SALIDA = { retiro: 'Salió', preparar: 'Armado', encajar: 'Encajado', desarmar: 'Caja desarmada', armar_pack: 'En packs', ajuste: 'Corrección', devolucion: 'Devuelto', anulacion: 'Deshecho' };
+async function trazarLote(id) {
+  const c = app.querySelector(`[data-traz-res="${id}"]`); if (!c) return;
   c.innerHTML = '<p class="nota">Buscando…</p>';
-  const r = await rpc('lote_destinos', { p_lote: lote });
+  const r = await rpc('lote_destinos', { p_lote: id });
   const fechaC = (iso) => new Date(iso).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' });
-  c.innerHTML = (r || []).map((p) => {
-    const prob = p.salidas.filter((s) => s.probable); const resto = p.salidas.filter((s) => !s.probable);
-    const li = (s) => `<li class="${s.probable ? 'probable' : ''}">${fechaC(s.fecha)} · ${esc(s.destino)} · ${plural(s.unidades, 'frasco', 'frascos')}</li>`;
-    return `<h4>${esc(p.nombre)} · ${plural(p.unidades, 'frasco', 'frascos')} en el lote</h4>
-      ${prob.length ? `<p class="chico">Lo más probable (si se despachó primero lo más antiguo; antes había ${plural(p.stock_antes, 'frasco', 'frascos')}):</p><ul class="traz-lista">${prob.map(li).join('')}</ul>`
-        : '<p class="chico">Según el orden de salida, sus frascos todavía estarían en la bodega.</p>'}
-      ${resto.length ? `<p class="chico">También podrían tenerlo${p.hasta ? ` (hasta el ${fechaC(p.hasta)}, cuando ese producto se agotó)` : ''}:</p><ul class="traz-lista">${resto.map(li).join('')}</ul>` : ''}`;
-  }).join('') + '<p class="chico sutil">Es una estimación: las cajas no dicen su lote. Para un retiro del mercado, avisa a todos los de la lista.</p>';
+  const frascos = (n) => plural(Math.abs(n), 'frasco', 'frascos');
+  // Por producto: lo que salió (retiros), lo armado por retirar y lo que queda. Encajar y desarmar no mueven frascos del lote: no se listan.
+  const prods = new Map();
+  const de = (p, nombre) => { if (!prods.has(p)) prods.set(p, { nombre, salidas: [], otros: [], por: [], stock: null }); return prods.get(p); };
+  (r.movimientos || []).forEach((m) => {
+    const x = de(m.producto, m.nombre);
+    if (m.tipo === 'retiro') x.salidas.push(m);
+    else if (!['encajar', 'desarmar', 'preparar'].includes(m.tipo) && m.unidades) x.otros.push(m);
+  });
+  (r.por_retirar || []).forEach((p) => de(p.producto, p.nombre).por.push(p));
+  (r.stock || []).forEach((s) => { de(s.producto, s.nombre).stock = s; });
+  if (!prods.size) { c.innerHTML = '<p class="chico">Este lote no tiene movimientos.</p>'; return; }
+  c.innerHTML = [...prods.values()].map((x) => `<h4>${esc(x.nombre)}</h4><ul class="traz-lista">
+      ${x.salidas.map((s) => `<li><b>Salió</b> ${fechaC(s.fecha)} · ${esc(s.destino || 'sin destino')} · ${frascos(s.unidades)}</li>`).join('')}
+      ${x.por.map((p) => `<li><b>Armado, por retirar</b> · ${esc(p.destino)} · ${frascos(p.unidades)}</li>`).join('')}
+      ${x.otros.map((m) => `<li class="sutil">${TIPO_SALIDA[m.tipo] || m.tipo} ${fechaC(m.fecha)}${m.destino ? ` · ${esc(m.destino)}` : ''} · ${m.unidades > 0 ? '+' : '−'}${frascos(m.unidades)}</li>`).join('')}
+      <li><b>En bodega</b>: ${x.stock ? textoStock(E.productos.get(x.stock.producto) || {}, x.stock.sueltas, x.stock.cajas) : 'nada'}</li></ul>`).join('')
+    + '<p class="chico sutil">Para un retiro del mercado, avisa a todos los destinos de "Salió" y aparta lo armado y lo que queda en bodega.</p>';
 }
 
 // Kilos envasados (nominales) de un conjunto de operaciones: solo envasados que no se deshicieron
@@ -2917,8 +2948,8 @@ function pintarResumenMes(ini, lista) {
     : `<p class="kg-linea">🫙 Kilos envasados en ${MESES[ini.getMonth()]}: <b>0 kg</b></p>`;
 }
 
-// Lotes de un envasado: según el tambor y el día en que se registró
-const lotesDeOp = (o) => [...new Set(o.movs.filter((m) => m.tambor_id).map((m) => loteDe(tamborPorId(m.tambor_id), claveDia(new Date(o.fecha)))).filter(Boolean))];
+// Lotes de una acción: los que lleva cada movimiento (desde el 03-12-2026 todo frasco y caja tiene su lote)
+const lotesDeOp = (o) => [...new Set(o.movs.map((m) => m.lote).filter(Boolean))];
 
 // Detalle de un día: acciones seguidas del mismo tipo, persona y pedido en un solo registro
 function pintarDia(k) {
@@ -2953,6 +2984,14 @@ function pintarDia(k) {
   const c = $('#diaDet'); if (!c) return;
   c.innerHTML = `<section class="dia-detalle">${html}</section>`;
   c.querySelectorAll('[data-grupo]').forEach((b) => { b.onclick = () => abrirGrupo(Number(b.dataset.grupo), b); });
+  // Venía de buscar un lote: se abre el envasado de ese lote y se baja hasta él
+  const lote = E.ctx.abrirLote; E.ctx.abrirLote = null;
+  if (lote) {
+    const i = grupos.findIndex((g) => g.tipo === 'envasar' && g.ops.some((o) => lotesDeOp(o).includes(lote)));
+    const b = i >= 0 ? c.querySelector(`[data-grupo="${i}"]`) : null;
+    if (b) { abrirGrupo(i, b); b.closest('.ficha').classList.add('resaltada'); b.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    else c.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 }
 
 function abrirGrupo(i, boton) {
@@ -2962,7 +3001,7 @@ function abrirGrupo(i, boton) {
   boton.querySelector('.ver').textContent = abierto ? 'Ver detalle ▾' : 'Ocultar detalle ▴';
   if (abierto) return;
   d.innerHTML = g.ops.map((o) => `<div class="op-fila ${o.anulada ? 'anulada' : ''}">
-      <span class="chico">${hhmm(o.fecha)}</span><span class="txt">${esc(resumenMovs(o.movs) || TIPOS_VERBO[o.tipo])}${o.nota ? ` <span class="chico">(${esc(o.nota)})</span>` : ''}${o.tipo === 'envasar' && !o.anulada && lotesDeOp(o).length ? ` <span class="chico">· lote ${lotesDeOp(o).map(htmlLote).join(' ')}</span>` : ''}</span>
+      <span class="chico">${hhmm(o.fecha)}</span><span class="txt">${esc(resumenMovs(o.movs) || TIPOS_VERBO[o.tipo])}${o.nota ? ` <span class="chico">(${esc(o.nota)})</span>` : ''}${!o.anulada && lotesDeOp(o).length ? ` <span class="chico">· ${lotesDeOp(o).length === 1 ? 'lote' : 'lotes'} ${lotesDeOp(o).map(htmlLote).join(' ')}</span>` : ''}</span>
       ${o.anulada ? '<span class="chico">deshecho</span>' : o.tipo !== 'anulacion' ? `<button type="button" class="mini sec" data-anular="${o.operacion}">Deshacer</button>` : ''}</div>`).join('');
   d.querySelectorAll('[data-anular]').forEach((b) => {
     b.onclick = async () => {
@@ -3138,22 +3177,34 @@ async function pintarAvisosCel() {
   b('#avQuitar', async () => { const s = await suscripcionActual(); if (s) { await rpc('aviso_quitar', { p_endpoint: s.endpoint }); await s.unsubscribe().catch(() => null); } aviso('Avisos desactivados en este celular.', 'ok'); await pintarAvisosCel(); });
 }
 
+// Configuración en secciones plegables (pedido de Berni, 03-12-2026): se abre solo la que se va a usar; la app recuerda cuáles quedaron abiertas
+const seccionCfg = (clave, titulo, cuerpo) => `<details class="tarjeta plegable cfg-sec" data-cfg="${clave}" ${leer('cfg_' + clave) === '1' ? 'open' : ''}><summary><h3>${titulo}</h3></summary>${cuerpo}</details>`;
 PANTALLAS.config = async () => {
-  app.innerHTML = guia('config_v2', [
+  app.innerHTML = guia('config_v3', [
+    'Toca el título de una sección para abrirla o cerrarla.',
     '<b>Avisos en este celular</b>: activa las notificaciones de pedidos listos para retirar y elige de qué tipos de pedido.',
-    'Cambia el nombre de un producto o de un tambor y aprieta <b>Guardar</b> en esa fila.',
-    'El nombre nuevo se ve en toda la app, también en el historial. Los códigos de barra no cambian.',
-  ]) + `<section class="tarjeta"><h3>🔔 Avisos en este celular</h3><div id="cfgAvisos"><p class="nota">Revisando…</p></div></section>
-  <section class="tarjeta"><h3>Productos</h3><div id="cfgProd" class="cfg"></div></section>
-  <section class="tarjeta"><h3>Tambores</h3><p class="nota">${enlazar('Abiertos y cerrados. Para corregir los kilos, usa <b>Tambores</b>.')}</p><div id="cfgTamb" class="cfg"><p class="nota">Cargando…</p></div></section>
-  <section class="tarjeta"><h3>Códigos de barra</h3><p class="nota">Para asignar a un producto una etiqueta que la app no conoce (por ejemplo, una caja nueva o un código impreso para las cajas de 10).</p>
-    <button type="button" class="sec" data-ir="codigo">Registrar código</button></section>
-  <section class="tarjeta"><h3>Avisos</h3><p class="nota">Si marcaste "No volver a mostrar" en un aviso (por ejemplo, al encajar) y quieres verlo de nuevo.</p>
-    <button type="button" class="sec" id="resetAvisos">Volver a mostrar los avisos</button></section>
-  <section class="tarjeta"><h3>🔒 Clave para corregir</h3><p class="nota">Se pide al corregir el stock, guardar un conteo de inventario y corregir o anular un tambor.</p>
+    'Cambia el nombre de un producto o de un tambor y aprieta <b>Guardar</b> en esa fila. El nombre nuevo se ve en toda la app, también en el historial. Los códigos de barra no cambian.',
+    '<b>Lotes</b>: agrega a mano un lote que la app no conoce (por ejemplo, frascos envasados antes de usar la app). Los lotes de cada envasado se crean solos. Los lotes que ya se terminaron desaparecen de aquí, pero se siguen buscando en el <b>Historial</b>.',
+    '<b>Tambores</b>: los cerrados y abiertos, por año de cosecha. Los usados desaparecen de aquí; se siguen viendo en <b>Tambores</b>.',
+  ]) + seccionCfg('avisos', '🔔 Avisos en este celular', '<div id="cfgAvisos"><p class="nota">Revisando…</p></div>')
+  + seccionCfg('productos', 'Productos', '<div id="cfgProd" class="cfg"></div>')
+  + seccionCfg('lotes', 'Lotes', `<p class="nota">Agregar un lote a mano: el número tal como está en la etiqueta, la miel y el día en que se envasó (vence 2 años después).</p>
+      <div class="tres-col"><label>Número del lote<input id="lnCod" inputmode="numeric" autocomplete="off" placeholder="Ej.: 0152012026"></label>
+        <label>Miel<select id="lnVar"><option value="">Elige…</option>${Object.entries(VARIEDADES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
+        <label>Fecha de envasado<input id="lnDia" type="date" max="${claveDia(new Date())}"></label></div>
+      <label>Nota (opcional)<input id="lnNota" autocomplete="off" placeholder="Ej.: frascos de antes de la app"></label>
+      <button type="button" class="sec" id="lnAgregar">+ Agregar lote</button>
+      <div id="cfgLotes" class="cfg"><p class="nota">Cargando…</p></div>`)
+  + seccionCfg('tambores', 'Tambores', `<p class="nota">${enlazar('Cerrados y abiertos, por año de cosecha. Para corregir los kilos, usa <b>Tambores</b>.')}</p><div id="cfgTamb" class="cfg"><p class="nota">Cargando…</p></div>`)
+  + seccionCfg('codigos', 'Códigos de barra', `<p class="nota">Para asignar a un producto una etiqueta que la app no conoce (por ejemplo, una caja nueva o un código impreso para las cajas de 10).</p>
+    <button type="button" class="sec" data-ir="codigo">Registrar código</button>`)
+  + seccionCfg('avisos_app', 'Avisos de la app', `<p class="nota">Si marcaste "No volver a mostrar" en un aviso (por ejemplo, al encajar) y quieres verlo de nuevo.</p>
+    <button type="button" class="sec" id="resetAvisos">Volver a mostrar los avisos</button>`)
+  + seccionCfg('clave', '🔒 Clave para corregir', `<p class="nota">Se pide al corregir el stock, guardar un conteo de inventario y corregir o anular un tambor.</p>
     ${E.usuaria === 'contacto@mailemu.cl' ? `<div class="tres-col"><label>Clave actual<input type="password" id="clvActual" autocomplete="off"></label>
       <label>Clave nueva<input type="password" id="clvNueva" autocomplete="off"></label><label>Repite la nueva<input type="password" id="clvRepite" autocomplete="off"></label></div>
-      <button type="button" class="sec" id="clvCambiar">Cambiar clave</button>` : '<p class="nota">Solo se cambia desde la cuenta contacto@.</p>'}</section>`;
+      <button type="button" class="sec" id="clvCambiar">Cambiar clave</button>` : '<p class="nota">Solo se cambia desde la cuenta contacto@.</p>'}`);
+  app.querySelectorAll('details.cfg-sec').forEach((d) => d.addEventListener('toggle', () => guardar('cfg_' + d.dataset.cfg, d.open ? '1' : '0')));
   $('#resetAvisos').onclick = resetAvisos;
   pintarAvisosCel().catch((e) => { const c = $('#cfgAvisos'); if (c) c.innerHTML = `<p class="nota">${esc(mensaje(e))}</p>`; });
   const bc = $('#clvCambiar');
@@ -3176,10 +3227,16 @@ PANTALLAS.config = async () => {
       E.productos.get(id).nombre = r.nombre; pitido(true); aviso(`"${r.antes}" ahora se llama "${r.nombre}".`, 'ok');
     });
   });
+  $('#lnAgregar').onclick = () => encolar(agregarLoteManual);
+  cargarLotes().then(pintarCfgLotes).catch((e) => { const c = $('#cfgLotes'); if (c) c.innerHTML = `<p class="nota">${esc(mensaje(e))}</p>`; });
   const ts = await consulta(sb.from('v_tambores').select('*').in('estado', ['abierto', 'sin_abrir']).order('creado_en', { ascending: false }));
   const c = $('#cfgTamb'); if (!c) return;
-  c.innerHTML = ts.length ? ts.map((t) => `<div class="cfg-fila ${CLASE_VARIEDAD[t.variedad]}"><span class="chico">${VARIEDADES[t.variedad]} ${esc(t.numero ? nombreTambor(t) : '(sin número)')} · ${num(t.kg_iniciales)} kg</span>
-      <input value="${esc(t.identificacion || '')}" placeholder="Nombre o nota (opcional)" data-tamb="${t.id}" aria-label="Nombre del tambor ${t.id}"><button type="button" class="mini" data-guardar-tamb="${t.id}">Guardar</button></div>`).join('')
+  // Por año de cosecha (el más nuevo arriba); los tambores sin año van al final
+  const anios = [...new Set(ts.map((t) => t.cosecha_anio || 0))].sort((a, b) => b - a);
+  c.innerHTML = ts.length ? anios.map((a) => `<h4 class="cfg-anio">${a ? `Cosecha ${a}` : 'Sin año de cosecha'}</h4>` + ts.filter((t) => (t.cosecha_anio || 0) === a)
+    .sort((x, y) => (x.estado === 'abierto' ? 0 : 1) - (y.estado === 'abierto' ? 0 : 1) || String(x.variedad).localeCompare(String(y.variedad)) || (Number(x.numero) || 0) - (Number(y.numero) || 0))
+    .map((t) => `<div class="cfg-fila ${CLASE_VARIEDAD[t.variedad]}"><span class="chico">${VARIEDADES[t.variedad]} ${esc(t.numero ? nombreTambor(t) : '(sin número)')} · ${num(t.kg_iniciales)} kg · ${t.estado === 'abierto' ? 'abierto' : 'cerrado'}</span>
+      <input value="${esc(t.identificacion || '')}" placeholder="Nombre o nota (opcional)" data-tamb="${t.id}" aria-label="Nombre del tambor ${t.id}"><button type="button" class="mini" data-guardar-tamb="${t.id}">Guardar</button></div>`).join('')).join('')
     : '<p class="nota">No hay tambores abiertos ni cerrados.</p>';
   c.querySelectorAll('[data-guardar-tamb]').forEach((b) => {
     b.onclick = () => encolar(async () => {
@@ -3191,6 +3248,63 @@ PANTALLAS.config = async () => {
     });
   });
 };
+
+// Lotes en Configuración: por año de envasado. Un lote terminado (tuvo movimientos y ya no le queda nada) desaparece de aquí,
+// pero se sigue buscando en el Historial. Los lotes a mano se pueden editar, y borrar mientras no tengan movimientos.
+const loteTerminado = (l) => l.con_movimientos && Number(l.stock_unidades) === 0;
+function pintarCfgLotes() {
+  const c = $('#cfgLotes'); if (!c) return;
+  const ls = (E.lotes || []).filter((l) => !loteTerminado(l));
+  const anios = [...new Set(ls.map((l) => String(l.dia).slice(0, 4)))].sort().reverse();
+  const nTerm = (E.lotes || []).length - ls.length;
+  c.innerHTML = (ls.length ? anios.map((a) => `<h4 class="cfg-anio">Envasados en ${a}</h4>` + ls.filter((l) => String(l.dia).startsWith(a)).map((l) => `<div class="cfg-fila lote-cfg ${CLASE_VARIEDAD[l.variedad] || ''}">
+      <span>${htmlLote(l.lote)} <span class="chico">${VARIEDADES[l.variedad] || ''} · envasado ${fechaCorta(l.dia)} · ${l.stock_unidades > 0 ? `quedan ${l.stock_unidades} frascos` : 'sin stock'}${l.manual ? ' · a mano' : ''}${l.nota ? ` · ${esc(l.nota)}` : ''}</span></span>
+      ${l.manual ? `<span class="acciones"><button type="button" class="enlace chico" data-editar-lote="${l.id}">Editar</button>${l.con_movimientos ? '' : `<button type="button" class="enlace chico peligro-txt" data-borrar-lote="${l.id}">Borrar</button>`}</span>` : ''}</div>`).join('')).join('')
+    : '<p class="nota">No hay lotes con stock.</p>')
+    + (nTerm ? `<p class="chico">${enlazar(`${plural(nTerm, 'lote terminado no se muestra', 'lotes terminados no se muestran')}: búscalos en el <b>Historial</b>.`)}</p>` : '');
+  c.querySelectorAll('[data-editar-lote]').forEach((b) => { b.onclick = () => encolar(() => editarLoteManual(E.lotes.find((l) => l.id === Number(b.dataset.editarLote)))); });
+  c.querySelectorAll('[data-borrar-lote]').forEach((b) => { b.onclick = () => encolar(() => borrarLoteManual(E.lotes.find((l) => l.id === Number(b.dataset.borrarLote)))); });
+}
+// El primer número del lote dice la miel (0 Ulmo, 1 Bosque Nativo, 2 Quillay): si no coincide, se pregunta antes de guardar
+async function revisarDigitoLote(cod, variedad) {
+  const d = Object.entries(DIGITO_MIEL).find(([, x]) => x === cod[0]);
+  if (!d || d[0] === variedad) return true;
+  return confirmar(`El lote ${cod} empieza con ${cod[0]}, que es de ${VARIEDADES[d[0]]}, pero elegiste ${VARIEDADES[variedad]}. ¿Lo guardas igual?`, { titulo: 'Revisa la miel', aceptar: 'Sí, guardar' });
+}
+async function agregarLoteManual() {
+  const cod = $('#lnCod').value.replace(/\D/g, ''); const variedad = $('#lnVar').value; const dia = $('#lnDia').value; const nota = $('#lnNota').value.trim();
+  if (cod.length < 4 || cod.length > 16) throw new Error('Escribe el número del lote (solo números, como en la etiqueta).');
+  if (!variedad) throw new Error('Elige la miel del lote.');
+  if (!dia) throw new Error('Escribe la fecha de envasado.');
+  if (!(await revisarDigitoLote(cod, variedad))) return;
+  await rpc('lote_crear', { p_codigo: cod, p_variedad: variedad, p_dia: dia, p_nota: nota || null });
+  ['#lnCod', '#lnDia', '#lnNota'].forEach((s) => { $(s).value = ''; }); $('#lnVar').value = '';
+  pitido(true); aviso(`Lote ${cod} agregado. Para cargarle frascos o cajas, usa Corregir stock en Stock.`, 'ok');
+  await cargarLotes(); pintarCfgLotes();
+}
+async function editarLoteManual(l) {
+  if (!l) return;
+  const r = await dialogo({ titulo: `Editar lote ${l.lote}`, aceptar: 'Guardar',
+    html: `<label>Número del lote<input class="le-cod" inputmode="numeric" autocomplete="off" value="${esc(l.lote)}"></label>
+      <label>Fecha de envasado<input class="le-dia" type="date" max="${claveDia(new Date())}" value="${esc(String(l.dia).slice(0, 10))}"></label>
+      <label>Nota (opcional)<input class="le-nota" autocomplete="off" value="${esc(l.nota || '')}"></label>
+      <p class="chico">La miel no se cambia. Si te equivocaste de miel y el lote no tiene movimientos, bórralo y agrégalo de nuevo.</p>`,
+    alAceptar: (d) => ({ cod: d.querySelector('.le-cod').value.replace(/\D/g, ''), dia: d.querySelector('.le-dia').value, nota: d.querySelector('.le-nota').value.trim() }) });
+  if (!r.ok) return;
+  if (r.valor.cod.length < 4 || r.valor.cod.length > 16) throw new Error('Escribe el número del lote (solo números).');
+  if (!r.valor.dia) throw new Error('Escribe la fecha de envasado.');
+  if (!(await revisarDigitoLote(r.valor.cod, l.variedad))) return;
+  await rpc('lote_editar', { p_id: l.id, p_codigo: r.valor.cod, p_dia: r.valor.dia, p_nota: r.valor.nota || null });
+  pitido(true); aviso(`Lote ${r.valor.cod} guardado.`, 'ok');
+  await cargarLotes(); pintarCfgLotes();
+}
+async function borrarLoteManual(l) {
+  if (!l) return;
+  if (!(await confirmar(`Se borra el lote ${l.lote}. Todavía no tiene movimientos, así que no cambia el stock.`, { titulo: '¿Borrar el lote?', aceptar: 'Sí, borrar' }))) return;
+  await rpc('lote_anular', { p_id: l.id });
+  pitido(true); aviso(`Lote ${l.lote} borrado.`, 'ok');
+  await cargarLotes(); pintarCfgLotes();
+}
 
 // ───────── Ayuda ─────────
 
@@ -3229,7 +3343,11 @@ PANTALLAS.ayuda = () => {
   <section class="tarjeta"><h3>Lotes</h3>
     <p>Cada tambor tiene su <b>número</b> y su <b>mes y año de cosecha</b> (se anotan al registrarlo en <b>Tambores</b>). Con eso la app arma el lote de cada día de envasado: miel (0 Ulmo, 1 Bosque Nativo, 2 Quillay) + número del tambor + día de envasado de ese tambor + mes y año de cosecha. Ejemplo: <b>0152012026</b> = Ulmo, tambor 15, segundo día, cosecha enero 2026.</p>
     <ul><li>En <b>Envasar</b> se ve el <b>lote de hoy</b> de cada tambor en uso: es el de la etiqueta de abajo del frasco. Registra el envasado el mismo día, para que el lote cuadre.</li>
+      <li><b>Cada frasco y cada caja tiene su lote</b>: al envasar, el lote se pone solo. Al encajar, desarmar, armar un pedido, hacer un retiro manual o una devolución, una cajita con flechita muestra los lotes que hay y lo que queda de cada uno; viene elegido el más antiguo y se cambia con un toque. Los packs, el conteo de inventario y lo automático salen del más antiguo. La miel líquida y el pack no llevan lote.</li>
+      <li>En <b>Stock</b>, «Por lote» muestra lo que queda de cada lote. «Sin lote» es lo que había antes de que la app llevara lotes: sale primero.</li>
+      <li>Un lote que la app no conoce (por ejemplo, frascos de antes) se agrega en <b>Configuración</b> → Lotes, y después se le cargan sus frascos con <b>Corregir stock</b>.</li>
       <li>Si un cliente pregunta por la fecha de envasado o de vencimiento, búscalo en el <b>Historial</b> con el número de la etiqueta. Vence 2 años después del envasado.</li>
+      <li>En el <b>Historial</b>, <b>¿A quién se fue?</b> dice exactamente a qué pedidos y retiros salieron los frascos de un lote, lo armado por retirar y lo que queda en la bodega.</li>
       <li>Si le echas miel de un tambor a otro, toca <b>Eché miel de otro tambor</b> (en Envasar o en Tambores). El lote sigue siendo el del tambor que se está envasando; los kilos son aproximados y la diferencia se ve en los restos del otro tambor. Para raspados de tambores que no están en la app, elige <b>Tambor sin identificar</b>.</li>
       <li>Si son raspados de tambores ya usados (o que no están en la app), en «Tambor del que sacaste la miel» elige <b>Miel sin identificar</b>: solo se suman los kilos al tambor que estás envasando.</li></ul></section>
   <section class="tarjeta"><h3>Sacar frascos de una caja armada</h3>

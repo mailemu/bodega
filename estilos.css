@@ -456,3 +456,42 @@ button.btn-miel { background: var(--miel); color: #fff; border: 1.5px solid var(
 .opciones.modo button[data-modo="desarmar"]:not(.elegida) { border-color: var(--miel); color: #7a6413; }
 #notaPed:empty { display: none; }
 #notaPed { margin: -4px 0 8px; }
+
+/* Lotes (03-12-2026): cajita con flechita para elegir el lote en cada línea */
+.sel-lote { font-size: 14px; padding: 4px 6px; min-height: 32px; width: auto; max-width: 100%; }
+.lote-linea { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.lote-linea .chico { color: var(--suave); }
+.log.borrador li.con-lote { flex-wrap: wrap; }
+.log.borrador li.con-lote .lote-linea { flex-basis: 100%; padding-left: 18px; }
+.pendiente-cant .que .lote-linea { margin-top: 6px; }
+.dev-lote { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin: 0 0 4px; }
+.dev-lote.oculto { display: none; }
+.cs-lote-cab, .cs-fila { display: grid; grid-template-columns: minmax(0, 1fr) 72px 72px; gap: 6px; align-items: center; }
+.cs-lote-cab { font-size: 13px; font-weight: 700; color: var(--suave); margin: 6px 0 2px; }
+.cs-fila { margin-bottom: 5px; }
+.cs-fila .sel-lote { width: 100%; }
+.cs-fila input { text-align: center; padding: 6px 4px; }
+.cs-fila input.oculto, .cs-lote-cab .oculto { display: block !important; visibility: hidden; }
+.cs-mas { margin: 2px 0 10px; }
+.stock-lotes .lote-prod td { padding-top: 10px; border-bottom: 1px solid var(--borde); }
+details.plegable > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
+details.plegable > summary::-webkit-details-marker { display: none; }
+details.plegable > summary::after { content: '▾'; margin-left: auto; color: var(--suave); transition: transform .15s; }
+details.plegable:not([open]) > summary::after { transform: rotate(-90deg); }
+details.plegable > summary h3 { margin: 0; }
+details.plegable[open] > summary { margin-bottom: 10px; }
+/* Configuración en secciones plegables, lotes y tambores por año */
+.cfg-sec > summary h3 { font-size: 17px; }
+.cfg-anio { margin: 14px 0 6px; color: var(--suave); font-size: 14px; }
+.cfg-anio:first-child { margin-top: 4px; }
+.lote-cfg { justify-content: space-between; flex-wrap: wrap; }
+.lote-cfg .acciones { display: flex; gap: 12px; }
+.peligro-txt { color: var(--mal); }
+#lnAgregar { margin: 6px 0 12px; }
+.lote-cfg .chico { width: auto; }
+/* Historial: la ficha del lote lleva al día de envasado; el envasado encontrado queda marcado */
+.ficha-ir { display: block; width: 100%; text-align: left; background: transparent; border: 0; padding: 0; color: inherit; font: inherit; min-height: 0; cursor: pointer; }
+.ficha-ir p { margin: 0 0 6px; }
+.ficha-ir .ver { color: var(--petroleo); font-weight: 700; }
+.ficha.resaltada { outline: 3px solid var(--miel); outline-offset: 2px; }
+.traz-lista li.sutil { color: var(--suave); }
