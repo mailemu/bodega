@@ -2133,7 +2133,7 @@ async function abrirCajaDelCarro(k) {
   if (parcial) { parcial.cantidad += n; parcial.desarmar += 1; } else c.push({ producto: p.id, unidad: 'unidad', cantidad: n, desarmar: 1, ...('lote' in l ? { lote: l.lote } : {}) });
   pitido(true); pintarCarro(); enfocarScan();
 }
-const textoCarro = (c) => c.filter((l) => l.cantidad > 0).map((l) => `${l.cantidad} ${l.unidad === 'caja' ? (l.cantidad === 1 ? 'caja' : 'cajas') : ''} ${(E.productos.get(l.producto) || {}).nombre}${l.desarmar ? ` (abriendo ${plural(l.desarmar, 'caja', 'cajas')})` : ''}`.replace(/\s+/g, ' ')).join(', ');
+const textoCarro = (c) => c.filter((l) => l.cantidad > 0).map((l) => `${l.cantidad} ${l.unidad === 'caja' ? (l.cantidad === 1 ? 'caja' : 'cajas') : ''} ${(E.productos.get(l.producto) || {}).nombre}${l.desarmar ? ` (abriendo ${plural(l.desarmar, 'caja', 'cajas')})` : ''}${l.lote ? ` · ${textoLoteElegido(l.lote)}` : ''}`.replace(/\s+/g, ' ')).join(', ');
 function pintarCarro() {
   const d = $('#carro'); if (!d) return;
   const c = E.ctx.carro;
@@ -2205,6 +2205,7 @@ PANTALLAS.stock = async () => {
     consulta(sb.from('v_pedidos').select('*').eq('estado', 'por_retirar').order('creado_en')),
     consulta(sb.from('v_pedido_lineas').select('*').order('orden')),
     consulta(sb.from('v_restos').select('*')).catch(() => []),
+    cargarLotesSilencio(),
   ]);
   const c = $('#st'); if (!c) return;
   // v_stock no trae la marca de líquida: se toma del producto
@@ -2227,6 +2228,7 @@ PANTALLAS.stock = async () => {
       <div><h4>Frascos sueltos envasados</h4>${sueltos ? `<table class="tabla compacta stock-tabla">${sueltos}</table>` : '<p class="nota">No hay frascos sueltos.</p>'}</div>
       <div><h4>Cajas</h4>${cajas ? `<table class="tabla compacta stock-tabla">${cajas}</table>` : '<p class="nota">No hay cajas.</p>'}</div>
     </div></section>
+  ${htmlStockPorLote(s)}
   ${conRestos.length || liquidos ? `<section class="tarjeta"><h3>🍯 Miel líquida</h3>
     <div class="dos-col">
       <div><h4>Restos para calentar</h4>${conRestos.length ? `<table class="tabla compacta stock-tabla">${conRestos.map((r) => `<tr><td><i class="punto ${CLASE_VARIEDAD[r.variedad]}"></i>${VARIEDADES[r.variedad]}</td>
@@ -2243,12 +2245,30 @@ PANTALLAS.stock = async () => {
   c.querySelectorAll('[data-restos]').forEach((b) => { b.onclick = () => encolar(() => corregirRestos(restos.find((r) => r.variedad === b.dataset.restos))); });
 };
 
+// Stock por lote (plegable): de cada producto, lo disponible en cada lote, del más antiguo al más nuevo
+function htmlStockPorLote(s) {
+  const filas = s.filter(conLote).map((p) => {
+    const ls = (E.stockLotes || []).filter((x) => x.producto_id === p.id && (x.disp_sueltas || x.disp_cajas))
+      .sort((a, b) => (a.lote ? 1 : 0) - (b.lote ? 1 : 0) || String(a.dia).localeCompare(String(b.dia)));
+    if (!ls.length) return '';
+    return `<tr class="lote-prod"><td colspan="3"><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i><b>${esc(p.nombre)}</b></td></tr>` + ls.map((x) => `<tr>
+      <td>${x.lote ? htmlLote(x.lote) : '<span class="chico">Sin lote</span>'}</td><td class="chico">${x.vence ? 'vence ' + fechaCorta(x.vence) : ''}</td>
+      <td class="num ${x.disp_sueltas < 0 || x.disp_cajas < 0 ? 'neg' : ''}">${[x.disp_cajas ? plural(x.disp_cajas, 'caja', 'cajas') : '', x.disp_sueltas ? plural(x.disp_sueltas, 'suelto', 'sueltos') : ''].filter(Boolean).join(' + ')}</td></tr>`).join('');
+  }).join('');
+  if (!filas) return '';
+  const abierto = leer('stock_lotes') === '1';
+  return `<details class="tarjeta plegable" id="stLotes" ${abierto ? 'open' : ''}><summary><h3>Por lote</h3></summary>
+    <table class="tabla compacta stock-lotes">${filas}</table>
+    <p class="chico">Lo disponible de cada lote (sin lo ya armado en pedidos). "Sin lote" es lo que había antes de los lotes: sale primero. Si algo no cuadra, <b>Corregir stock</b> y escribe lo de cada lote.</p></details>`;
+}
+
 // Devolución (pedido de Berni, 03-12-2026): alguien le devuelve a la bodega productos que no usó. Suben el stock, no son envasado
 // y no piden clave. Una fila por producto (se pistolea, se escribe o se elige con la flechita) con su cantidad; "+ Agregar otro
 // producto" suma filas hacia abajo. Pistolear un producto que ya está en otra fila le suma 1 a esa fila.
 // La ventana maneja su propia pistola: no pasa por encolar(), que quedaría esperando a que la ventana se cierre.
 async function ingresarDevolucion() {
   const nombres = [...new Set([...E.nombres.values(), 'Berni', 'Maida'])];
+  if (!(E.lotes || []).length) await cargarLotesSilencio();
   const pr = dialogo({ titulo: '↪️ Ingresar devolución', aceptar: 'Sumar al stock',
     html: `<p class="chico">Una fila por producto: pistoléalo, escríbelo o elígelo con la flechita ▾, y pon cuántos devolvieron.</p>
       <div class="dev-cab"><span>Producto</span><span>Cantidad</span><span></span><span></span></div>
@@ -2282,6 +2302,8 @@ async function ingresarDevolucion() {
       f.uni.innerHTML = p.caja_controlada ? `<option value="unidad">frascos</option><option value="caja">cajas de ${p.uds_por_caja}</option>` : '';
       f.uni.value = unidad; f.uni.classList.toggle('oculto', !p.caja_controlada);
       f.el.className = `dev-fila ${CLASE_VARIEDAD[p.variedad] || ''}`;
+      f.loteEt.classList.toggle('oculto', !conLote(p)); // todos los lotes de esa miel (sugerido: el más nuevo con ese producto) o "Sin lote"
+      f.lote.innerHTML = conLote(p) ? opcionesTodosLotes(p).html : '';
     }
     f.sug.innerHTML = ''; f.sug.classList.remove('todos');
     pitido(true); validar();
@@ -2293,11 +2315,12 @@ async function ingresarDevolucion() {
         <button type="button" class="flecha" aria-label="Ver todos los productos" title="Ver todos los productos">▾</button></div><ul class="sugerencias"></ul></div>
       <input class="dev-c" type="number" min="1" max="999" inputmode="numeric" value="1" aria-label="Cantidad">
       <select class="dev-u oculto" aria-label="Unidad"></select>
-      <button type="button" class="cruz" aria-label="Quitar esta fila">×</button>`;
-    const f = { el, producto: null, unidad: 'unidad', inp: el.querySelector('.dev-p'), cant: el.querySelector('.dev-c'), uni: el.querySelector('.dev-u'), sug: el.querySelector('.sugerencias') };
+      <button type="button" class="cruz" aria-label="Quitar esta fila">×</button>
+      <label class="dev-lote oculto"><span class="chico">Lote (el de la etiqueta)</span><select class="dev-l sel-lote"></select></label>`;
+    const f = { el, producto: null, unidad: 'unidad', inp: el.querySelector('.dev-p'), cant: el.querySelector('.dev-c'), uni: el.querySelector('.dev-u'), sug: el.querySelector('.sugerencias'), lote: el.querySelector('.dev-l'), loteEt: el.querySelector('.dev-lote') };
     const elegir = (p) => poner(f, p, 'unidad');
     f.inp.oninput = () => {
-      f.producto = null; f.el.className = 'dev-fila'; f.uni.classList.add('oculto');
+      f.producto = null; f.el.className = 'dev-fila'; f.uni.classList.add('oculto'); f.loteEt.classList.add('oculto');
       const q = f.inp.value.trim();
       if (/[a-zñ]/i.test(q)) listaProductos(f.sug, buscarProductos(q), elegir, 'Ningún producto con ese nombre.');
       else { f.sug.innerHTML = ''; f.sug.classList.remove('todos'); }
@@ -2351,7 +2374,7 @@ async function ingresarDevolucion() {
   nuevaFila().inp.focus(); validar();
   const r = await pr; document.removeEventListener('keydown', teclas);
   if (!r.ok) return;
-  const c = filas.filter((f) => f.producto && cantDe(f) >= 1).map((f) => ({ producto: f.producto, unidad: f.unidad, cantidad: cantDe(f) }));
+  const c = filas.filter((f) => f.producto && cantDe(f) >= 1).map((f) => ({ producto: f.producto, unidad: f.unidad, cantidad: cantDe(f), lote: conLote(E.productos.get(f.producto)) ? f.lote.value || null : null }));
   if (!c.length || !r.valor.quien) return;
   encolar(async () => {
     const texto = textoCarro(c);
@@ -2386,27 +2409,54 @@ async function corregirRestos(r) {
 async function corregirStock(id, s) {
   if (!s.length) throw new Error('Espera a que cargue el stock.');
   if (!(await pedirClave('Corregir el stock'))) return;
+  await cargarLotesSilencio();
   const opciones = s.map((x) => `<option value="${x.id}" ${x.id === id ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('');
   const pr = dialogo({ titulo: 'Corregir stock', aceptar: 'Guardar corrección',
     html: `<label>Producto<select class="cs-prod">${opciones}</select></label>
       <p class="chico cs-tiene"></p>
-      <div class="dos-col"><label class="cs-lbl-cajas">Cajas en la bodega<input class="cs-cajas" type="number" min="0" inputmode="numeric"></label>
+      <div class="dos-col cs-total"><label class="cs-lbl-cajas">Cajas en la bodega<input class="cs-cajas" type="number" min="0" inputmode="numeric"></label>
         <label><span class="cs-lbl-sueltas">Frascos sueltos en la bodega</span><input class="cs-sueltas" type="number" min="0" inputmode="numeric"></label></div>
+      <div class="cs-lotes oculto"><div class="cs-lote-cab"><span>Lote</span><span class="cs-c">Cajas</span><span>Sueltos</span></div><div class="cs-filas"></div>
+        <button type="button" class="enlace chico cs-mas">+ agregar lote</button></div>
       <label>¿Por qué? <input class="cs-nota" autocomplete="off" placeholder="Ej.: se registraron de más"></label>
       <p class="chico">Cuenta todo lo que hay físicamente, también lo ya armado para pedidos que aún no retiran.</p>`,
-    alAceptar: (d) => ({ id: d.querySelector('.cs-prod').value, cajas: d.querySelector('.cs-cajas').value, sueltas: d.querySelector('.cs-sueltas').value, nota: d.querySelector('.cs-nota').value.trim() }) });
+    alAceptar: (d) => ({ id: d.querySelector('.cs-prod').value, cajas: d.querySelector('.cs-cajas').value, sueltas: d.querySelector('.cs-sueltas').value, nota: d.querySelector('.cs-nota').value.trim(),
+      lotes: [...d.querySelectorAll('.cs-fila')].map((f) => ({ lote: f.querySelector('.cs-l').value, cajas: f.querySelector('.cs-lc').value, sueltas: f.querySelector('.cs-ls').value })) }) });
   const caja = [...document.querySelectorAll('.dialogo')].pop();
+  // Mieles con lote: una fila por lote con lo que la app tiene (cajas y sueltos); se escribe lo que hay de verdad.
+  // "+ agregar lote" suma un lote que la app no tiene (de esa miel, o "Sin lote"). Un lote que ya no está se deja en 0.
+  const filaLote = (x, l) => {
+    const fijo = l && l.lote !== undefined;
+    const sel = fijo ? `<select class="cs-l sel-lote" disabled><option value="${esc(l.lote || 'sin')}">${esc(l.lote || 'Sin lote')}</option></select>`
+      : `<select class="cs-l sel-lote">${opcionesTodosLotes(x).html}</select>`;
+    return `<div class="cs-fila">${sel}<input class="cs-lc ${x.caja_controlada ? '' : 'oculto'}" type="number" min="0" inputmode="numeric" value="${fijo ? l.cajas : 0}" aria-label="Cajas">
+      <input class="cs-ls" type="number" min="0" inputmode="numeric" value="${fijo ? l.sueltas : 0}" aria-label="Sueltos"></div>`;
+  };
   const pintar = () => {
-    const x = s.find((y) => y.id === caja.querySelector('.cs-prod').value);
-    caja.querySelector('.cs-tiene').textContent = `La app tiene en la bodega: ${textoStock(x, x.sueltas, x.cajas)}${x.comp_sueltas || x.comp_cajas ? ' (incluye lo armado en pedidos por retirar)' : ''}.`;
+    const x = s.find((y) => y.id === caja.querySelector('.cs-prod').value); const lotes = conLote(x);
+    caja.querySelector('.cs-tiene').textContent = `La app tiene en la bodega: ${textoStock(x, x.sueltas, x.cajas)}${x.comp_sueltas || x.comp_cajas ? ' (incluye lo armado en pedidos por retirar)' : ''}${lotes ? '. Escribe lo que hay de cada lote' : ''}.`;
+    caja.querySelector('.cs-total').classList.toggle('oculto', lotes);
+    caja.querySelector('.cs-lotes').classList.toggle('oculto', !lotes);
+    if (lotes) {
+      const ls = (E.stockLotes || []).filter((y) => y.producto_id === x.id && (y.sueltas || y.cajas))
+        .sort((a, b) => (a.lote ? 1 : 0) - (b.lote ? 1 : 0) || String(a.dia).localeCompare(String(b.dia)));
+      caja.querySelector('.cs-filas').innerHTML = ls.map((l) => filaLote(x, l)).join('') || '<p class="chico cs-vacio">La app no tiene stock de este producto en ningún lote. Agrega los lotes que hay.</p>';
+      caja.querySelector('.cs-c').classList.toggle('oculto', !x.caja_controlada);
+    }
     caja.querySelector('.cs-lbl-cajas').classList.toggle('oculto', !x.caja_controlada);
     caja.querySelector('.cs-cajas').value = x.caja_controlada ? x.cajas : '';
     caja.querySelector('.cs-sueltas').value = x.sueltas;
     caja.querySelector('.cs-lbl-sueltas').textContent = x.caja_controlada ? 'Frascos sueltos en la bodega' : `${unidadDe(x)[1][0].toUpperCase()}${unidadDe(x)[1].slice(1)} en la bodega`;
   };
+  caja.querySelector('.cs-mas').onclick = () => {
+    const x = s.find((y) => y.id === caja.querySelector('.cs-prod').value);
+    caja.querySelector('.cs-vacio')?.remove();
+    caja.querySelector('.cs-filas').insertAdjacentHTML('beforeend', filaLote(x, null));
+  };
   caja.querySelector('.cs-prod').onchange = pintar; pintar();
   const r = await pr; if (!r.ok) return;
   const x = s.find((y) => y.id === r.valor.id);
+  if (conLote(x)) return corregirStockLotes(x, r.valor);
   const sueltas = parseInt(r.valor.sueltas, 10); const cajas = x.caja_controlada ? parseInt(r.valor.cajas, 10) : 0;
   if (!(sueltas >= 0) || (x.caja_controlada && !(cajas >= 0))) throw new Error('Escribe cantidades de 0 o más.');
   if (sueltas === x.sueltas && (!x.caja_controlada || cajas === x.cajas)) { aviso('No cambió nada: la cantidad es la misma que tiene la app.'); return; }
@@ -2414,6 +2464,30 @@ async function corregirStock(id, s) {
   const res = await rpc('op_conteo', { p_items: [{ producto: x.id, sueltas, cajas: x.caja_controlada ? cajas : null }], p_nota: nota });
   pitido(true);
   aviso(`${x.nombre}: queda en ${textoStock(x, sueltas, cajas)}.`, 'ok', { texto: 'Deshacer', fn: () => encolar(async () => {
+    await rpc('op_anular', { p_operacion: res.operacion, p_motivo: `Corrección deshecha al momento por ${E.nombre}` });
+    aviso('Corrección deshecha.', 'ok'); if (E.pantalla === 'stock') ir('stock', {}, { historial: false });
+  }) });
+  ir('stock', {}, { historial: false });
+}
+
+async function corregirStockLotes(x, v) {
+  const items = []; const vistos = new Set();
+  for (const l of v.lotes) {
+    const sueltas = parseInt(l.sueltas, 10); const cajas = x.caja_controlada ? parseInt(l.cajas, 10) : 0;
+    if (!(sueltas >= 0) || !(cajas >= 0)) throw new Error('Escribe cantidades de 0 o más en cada lote.');
+    if (vistos.has(l.lote)) throw new Error(`El ${textoLoteElegido(l.lote)} está dos veces: deja una sola fila por lote.`);
+    vistos.add(l.lote); items.push({ lote: l.lote, sueltas, cajas: x.caja_controlada ? cajas : null });
+  }
+  if (!items.length) throw new Error('Agrega al menos un lote.');
+  const nota = `Corrección de stock por lote${v.nota ? `: ${v.nota}` : ''}`;
+  let res;
+  try { res = await rpc('op_ajuste_lotes', { p_producto: x.id, p_items: items, p_nota: nota }); } catch (e) {
+    if (e.codigo === 'SIN_CAMBIOS') { aviso('No cambió nada: las cantidades son las mismas que tiene la app.'); return; }
+    throw e;
+  }
+  avisosDe(res); pitido(true);
+  const tot = items.reduce((a, i) => ({ s: a.s + i.sueltas, c: a.c + (i.cajas || 0) }), { s: 0, c: 0 });
+  aviso(`${x.nombre}: corregido por lote (en total ${textoStock(x, tot.s, tot.c)}).`, 'ok', { texto: 'Deshacer', fn: () => encolar(async () => {
     await rpc('op_anular', { p_operacion: res.operacion, p_motivo: `Corrección deshecha al momento por ${E.nombre}` });
     aviso('Corrección deshecha.', 'ok'); if (E.pantalla === 'stock') ir('stock', {}, { historial: false });
   }) });
