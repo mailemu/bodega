@@ -134,10 +134,10 @@ function mensaje(e) {
 // Envasar, Encajar, Tambores, Conteo y Retiro manual se guardan en una cola en el aparato y se suben solos al volver la señal.
 // Lo demás (pedidos, facturas, armar pedidos) necesita internet.
 const SIN_RED_OK = new Set(['op_envasar', 'op_encajar', 'op_armar_pack', 'tambor_alta', 'tambor_abrir', 'tambor_cerrar', 'tambor_reabrir',
-  'tambor_corregir', 'tambor_anular', 'op_conteo', 'op_retiro_manual', 'op_anular', 'op_desarmar', 'op_mezcla', 'tambor_terminar', 'op_envasar_liquida', 'op_devolucion']);
+  'tambor_corregir', 'tambor_anular', 'op_conteo', 'op_retiro_manual', 'op_anular', 'op_desarmar', 'op_mezcla', 'tambor_terminar', 'op_envasar_liquida', 'op_devolucion', 'op_ajuste_lotes']);
 const TEXTO_FN = { op_envasar: 'envasado', op_encajar: 'encajado', op_armar_pack: 'pack armado', tambor_alta: 'tambor registrado', tambor_abrir: 'tambor abierto',
   tambor_cerrar: 'tambor marcado como usado', tambor_terminar: 'tambor terminado', op_envasar_liquida: 'miel líquida envasada', tambor_reabrir: 'tambor reabierto', tambor_corregir: 'tambor corregido', tambor_anular: 'tambor anulado',
-  op_conteo: 'conteo', op_retiro_manual: 'retiro manual', op_anular: 'deshacer', op_desarmar: 'caja desarmada', op_mezcla: 'mezcla de tambores', op_devolucion: 'devolución' };
+  op_conteo: 'conteo', op_retiro_manual: 'retiro manual', op_anular: 'deshacer', op_desarmar: 'caja desarmada', op_mezcla: 'mezcla de tambores', op_devolucion: 'devolución', op_ajuste_lotes: 'corrección por lote' };
 const esDeRed = (e) => /failed to fetch|networkerror|load failed|network request|fetch failed|err_internet/i.test((e && e.message) || String(e));
 const leerJSON = (k, def) => { try { const v = leer(k); return v ? JSON.parse(v) : def; } catch { return def; } };
 const Cola = {
@@ -344,6 +344,56 @@ function loteDe(t, dia) {
 }
 const loteHoy = (t) => loteDe(t, claveDia(new Date()));
 const htmlLote = (lote) => `<span class="lote-num">${esc(lote)}</span>`;
+
+// ───────── Lotes en el stock (desde el 03-12-2026) ─────────
+// Cada frasco y caja tiene su lote. E.lotes: todos los lotes. E.stockLotes: cuánto hay de cada producto en cada lote
+// (lote null = "sin lote": lo que había antes de los lotes). La miel líquida y el pack no llevan lote.
+// A las funciones se manda p_lote: el número del lote, 'sin' (sin lote) o nada (automático: el más antiguo).
+const conLote = (p) => !!(p && p.variedad && !p.liquida);
+async function cargarLotes() {
+  const [l, s] = await Promise.all([
+    consulta(sb.from('v_lotes').select('id,lote,variedad,tambor_id,dia,vence,manual,nota,detalle,stock_unidades,con_movimientos').order('dia', { ascending: false }).limit(3000)),
+    consulta(sb.from('v_stock_lotes').select('*')),
+  ]);
+  E.lotes = l || []; E.stockLotes = s || [];
+}
+const cargarLotesSilencio = () => cargarLotes().catch(() => null);
+const fechaCorta = (d) => (d ? new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
+// Lo que hay de un producto en cada lote, en frascos sueltos ('unidad') o cajas ('caja'): "sin lote" primero, después del más antiguo al más nuevo
+function lotesDisponibles(p, unidad, disp = true) {
+  return (E.stockLotes || []).filter((x) => x.producto_id === p.id)
+    .map((x) => ({ lote: x.lote, dia: x.dia, vence: x.vence, n: unidad === 'caja' ? (disp ? x.disp_cajas : x.cajas) : (disp ? x.disp_sueltas : x.sueltas) }))
+    .filter((x) => x.n > 0)
+    .sort((a, b) => (a.lote ? 1 : 0) - (b.lote ? 1 : 0) || String(a.dia).localeCompare(String(b.dia)));
+}
+const valorLote = (x) => x.lote || 'sin';
+const cuantoLote = (p, unidad, n) => (unidad === 'caja' ? plural(n, 'caja', 'cajas') : p.caja_controlada ? plural(n, 'suelto', 'sueltos') : plural(n, ...unidadDe(p)));
+// El lote que se sugiere: el más antiguo con stock (para encajar, el primero que alcanza para una caja entera)
+function loteSugerido(p, unidad, minimo = 1) {
+  const ls = lotesDisponibles(p, unidad);
+  const x = ls.find((l) => l.n >= minimo) || ls[0];
+  return x ? valorLote(x) : '';
+}
+// Cajita con flechita para elegir el lote, con lo que queda de cada uno: "043022026 · 18 sueltos".
+// unidad: lo que se va a sacar. Si de eso no hay en ningún lote, muestra los lotes de la otra unidad (se encaja o desarma al momento).
+function opcionesLote(p, unidad, elegido, minimo = 1, otraUnidad = true) {
+  let u = unidad; let ls = lotesDisponibles(p, u);
+  if (!ls.length && p.caja_controlada && otraUnidad) { u = unidad === 'caja' ? 'unidad' : 'caja'; ls = lotesDisponibles(p, u); }
+  if (!ls.length) return { html: '<option value="">Sin stock por lote</option>', valor: '' };
+  const valores = ls.map(valorLote);
+  const valor = valores.includes(elegido) ? elegido : (ls.find((l) => l.n >= minimo) ? valorLote(ls.find((l) => l.n >= minimo)) : valores[0]);
+  return { valor, html: ls.map((l) => `<option value="${esc(valorLote(l))}" ${valorLote(l) === valor ? 'selected' : ''}>${esc(l.lote || 'Sin lote')} · ${cuantoLote(p, u, l.n)}</option>`).join('') };
+}
+// Para devoluciones y correcciones: todos los lotes de esa miel (el más nuevo primero) y "Sin lote"
+function opcionesTodosLotes(p, elegido) {
+  const ls = (E.lotes || []).filter((l) => l.variedad === p.variedad).sort((a, b) => String(b.dia).localeCompare(String(a.dia)));
+  const conProd = ls.find((l) => (l.detalle || []).some((d) => d.producto === p.id));
+  const valor = elegido !== undefined && elegido !== null ? elegido : conProd ? conProd.lote : 'sin';
+  return { valor, html: ls.map((l) => `<option value="${esc(l.lote)}" ${l.lote === valor ? 'selected' : ''}>${esc(l.lote)} · envasado ${fechaCorta(l.dia)}</option>`).join('')
+    + `<option value="sin" ${valor === 'sin' ? 'selected' : ''}>Sin lote</option>` };
+}
+const textoLoteElegido = (v) => (!v ? '' : v === 'sin' ? 'sin lote' : `lote ${v}`);
+const pLote = (v) => (v ? v : null); // '' = automático
 // Palabra para las unidades sueltas de cada producto
 const unidadDe = (p) => (p.caja_controlada ? ['suelta', 'sueltas'] : p.id === 'pack' ? ['pack', 'packs'] : p.liquida ? ['frasco', 'frascos'] : !p.uds_por_caja ? ['balde', 'baldes'] : ['unidad', 'unidades']);
 
@@ -822,11 +872,30 @@ function pintarBorrador() {
   const ul = $('#borr'); const bar = $('#barGuardar'); if (!ul || !bar) return;
   bar.innerHTML = b.length ? `<div class="guardar-bar"><span class="chico">${plural(b.length, 'línea sin guardar', 'líneas sin guardar')}</span>
     <button type="button" class="mini" id="btnGuardar">💾 Guardar</button></div>` : '';
-  ul.innerHTML = b.map((l) => `<li class="${CLASE_VARIEDAD[l.p.variedad] || ''} ${E.ctx.activa === l.id ? 'activa' : ''}">
+  ul.innerHTML = b.map((l) => {
+    // Encajar y desarmar: cada línea dice de qué lote son las cajas (sugerido: el más antiguo); "+ otro lote" abre otra línea del mismo producto
+    let lote = '';
+    if ('lote' in l) {
+      const o = l.unidad === 'desarmar' ? opcionesLote(l.p, 'caja', l.lote, 1, false) : opcionesLote(l.p, 'unidad', l.lote, l.p.uds_por_caja, false);
+      l.lote = o.valor;
+      lote = `<div class="lote-linea"><span class="chico">Lote</span><select class="sel-lote" data-lote-b="${l.id}" aria-label="Lote de ${esc(l.p.nombre)}">${o.html}</select>
+        <button type="button" class="enlace chico" data-otro-lote="${l.id}">+ otro lote</button></div>`;
+    }
+    return `<li class="${CLASE_VARIEDAD[l.p.variedad] || ''} ${E.ctx.activa === l.id ? 'activa' : ''} ${lote ? 'con-lote' : ''}">
     <div class="txt"><i class="punto"></i>${esc(l.p.nombre)}</div>
     <div class="cant-mini"><button type="button" class="mini sec" data-menos="${l.id}" aria-label="Uno menos">−</button><b>${l.n}</b><button type="button" class="mini sec" data-mas="${l.id}" aria-label="Uno más">+</button>
-      <span class="chico">${nombreUnidad(l)}</span><button type="button" class="cruz" data-quitar-b="${l.id}" aria-label="Quitar">×</button></div></li>`).join('');
+      <span class="chico">${nombreUnidad(l)}</span><button type="button" class="cruz" data-quitar-b="${l.id}" aria-label="Quitar">×</button></div>${lote}</li>`;
+  }).join('');
   const linea = (id) => b.find((x) => x.id === Number(id));
+  ul.querySelectorAll('[data-lote-b]').forEach((s) => { s.onchange = () => { linea(s.dataset.loteB).lote = s.value; enfocarScan(); }; });
+  ul.querySelectorAll('[data-otro-lote]').forEach((x) => {
+    x.onclick = () => {
+      const l = linea(x.dataset.otroLote); const usados = b.filter((y) => y.p.id === l.p.id && y.unidad === l.unidad).map((y) => y.lote);
+      const ls = lotesDisponibles(l.p, l.unidad === 'desarmar' ? 'caja' : 'unidad').map(valorLote);
+      const nuevo = { id: ++E.logId, p: l.p, unidad: l.unidad, n: 1, lote: ls.find((v) => !usados.includes(v)) || ls[0] || '' };
+      b.splice(b.indexOf(l), 0, nuevo); pintarBorrador(); enfocarScan();
+    };
+  });
   ul.querySelectorAll('[data-menos]').forEach((x) => { x.onclick = () => { const l = linea(x.dataset.menos); if (l.n > 1) l.n -= 1; pintarBorrador(); enfocarScan(); }; });
   ul.querySelectorAll('[data-mas]').forEach((x) => { x.onclick = () => { const l = linea(x.dataset.mas); if (l.n < 500) l.n += 1; pintarBorrador(); enfocarScan(); }; });
   ul.querySelectorAll('[data-quitar-b]').forEach((x) => { x.onclick = () => quitarDelBorrador(Number(x.dataset.quitarB)); });
