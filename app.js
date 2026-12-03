@@ -2831,7 +2831,7 @@ async function trazarLote(id) {
   (r.stock || []).forEach((s) => { de(s.producto, s.nombre).stock = s; });
   if (!prods.size) { c.innerHTML = '<p class="chico">Este lote no tiene movimientos.</p>'; return; }
   c.innerHTML = [...prods.values()].map((x) => `<h4>${esc(x.nombre)}</h4><ul class="traz-lista">
-      ${x.salidas.map((s) => `<li><b>Salió</b> ${fechaC(s.fecha)} · ${esc(s.destino || 'sin destino')} · ${frascos(s.unidades)}</li>`).join('')}
+      ${x.salidas.map((s) => `<li><b>Salió</b> ${fechaC(s.fecha)} · ${esc(s.destino || 'sin destino')} · ${frascos(s.unidades)}${s.cajas ? ` (${plural(Math.abs(s.cajas), 'caja', 'cajas')})` : ''}</li>`).join('')}
       ${x.por.map((p) => `<li><b>Armado, por retirar</b> · ${esc(p.destino)} · ${frascos(p.unidades)}</li>`).join('')}
       ${x.otros.map((m) => `<li class="sutil">${TIPO_SALIDA[m.tipo] || m.tipo} ${fechaC(m.fecha)}${m.destino ? ` · ${esc(m.destino)}` : ''} · ${m.unidades > 0 ? '+' : '−'}${frascos(m.unidades)}</li>`).join('')}
       <li><b>En bodega</b>: ${x.stock ? textoStock(E.productos.get(x.stock.producto) || {}, x.stock.sueltas, x.stock.cajas) : 'nada'}</li></ul>`).join('')
@@ -3261,7 +3261,7 @@ function pintarCfgLotes() {
       <span>${htmlLote(l.lote)} <span class="chico">${VARIEDADES[l.variedad] || ''} · envasado ${fechaLote(l.dia)} · ${l.stock_unidades > 0 ? `quedan ${l.stock_unidades} frascos` : 'sin stock'}${l.manual ? ' · a mano' : ''}${l.nota ? ` · ${esc(l.nota)}` : ''}</span></span>
       ${l.manual ? `<span class="acciones"><button type="button" class="enlace chico" data-editar-lote="${l.id}">Editar</button>${l.con_movimientos ? '' : `<button type="button" class="enlace chico peligro-txt" data-borrar-lote="${l.id}">Borrar</button>`}</span>` : ''}</div>`).join('')).join('')
     : '<p class="nota">No hay lotes con stock.</p>')
-    + (nTerm ? `<p class="chico">${enlazar(`${plural(nTerm, 'lote terminado no se muestra', 'lotes terminados no se muestran')}: búscalos en el <b>Historial</b>.`)}</p>` : '');
+    + (nTerm ? `<p class="chico">${enlazar(`Lotes terminados que no se muestran aquí: ${nTerm}. Se siguen buscando en el <b>Historial</b>.`)}</p>` : '');
   c.querySelectorAll('[data-editar-lote]').forEach((b) => { b.onclick = () => encolar(() => editarLoteManual(E.lotes.find((l) => l.id === Number(b.dataset.editarLote)))); });
   c.querySelectorAll('[data-borrar-lote]').forEach((b) => { b.onclick = () => encolar(() => borrarLoteManual(E.lotes.find((l) => l.id === Number(b.dataset.borrarLote)))); });
 }
