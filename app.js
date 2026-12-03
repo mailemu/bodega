@@ -13,7 +13,7 @@ const VARIEDADES = { ulmo: 'Ulmo', bosque_nativo: 'Bosque Nativo', quillay: 'Qui
 const CADENAS = { jumbo: 'Jumbo', santa_isabel: 'Santa Isabel', lider: 'Líder', tottus: 'Tottus' };
 const CDS = { el_penon: 'El Peñón', lo_aguirre: 'Lo Aguirre' };
 const DESTINOS = { mercado_libre: 'Mercado Libre', creado_en_chile: 'Creado en Chile', berni: 'Berni (web y otros)', cliente: 'Cliente', supermercado: 'Supermercado' };
-const TIPOS_OP = { envasar: 'Envasado', encajar: 'Encajado', desarmar: 'Caja desarmada', armar_pack: 'Pack armado', preparar: 'Pistoleado en pedido', retiro: 'Retiro', ajuste: 'Conteo o ajuste', anulacion: 'Deshecho', mezcla: 'Mezcla de tambores', restos: 'Restos de tambor', liquida: 'Miel líquida envasada' };
+const TIPOS_OP = { envasar: 'Envasado', encajar: 'Encajado', desarmar: 'Caja desarmada', armar_pack: 'Pack armado', preparar: 'Pistoleado en pedido', retiro: 'Retiro', ajuste: 'Conteo o ajuste', anulacion: 'Deshecho', mezcla: 'Mezcla de tambores', restos: 'Restos de tambor', liquida: 'Miel líquida envasada', devolucion: 'Devolución' };
 // Lote = miel + n.º de tambor + día de envasado de ese tambor + mes y año de cosecha (ej.: 0152012026). Vence 2 años después del envasado.
 const DIGITO_MIEL = { ulmo: '0', bosque_nativo: '1', quillay: '2' };
 const MES_CORTO = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -134,10 +134,10 @@ function mensaje(e) {
 // Envasar, Encajar, Tambores, Conteo y Retiro manual se guardan en una cola en el aparato y se suben solos al volver la señal.
 // Lo demás (pedidos, facturas, armar pedidos) necesita internet.
 const SIN_RED_OK = new Set(['op_envasar', 'op_encajar', 'op_armar_pack', 'tambor_alta', 'tambor_abrir', 'tambor_cerrar', 'tambor_reabrir',
-  'tambor_corregir', 'tambor_anular', 'op_conteo', 'op_retiro_manual', 'op_anular', 'op_desarmar', 'op_mezcla', 'tambor_terminar', 'op_envasar_liquida']);
+  'tambor_corregir', 'tambor_anular', 'op_conteo', 'op_retiro_manual', 'op_anular', 'op_desarmar', 'op_mezcla', 'tambor_terminar', 'op_envasar_liquida', 'op_devolucion']);
 const TEXTO_FN = { op_envasar: 'envasado', op_encajar: 'encajado', op_armar_pack: 'pack armado', tambor_alta: 'tambor registrado', tambor_abrir: 'tambor abierto',
   tambor_cerrar: 'tambor marcado como usado', tambor_terminar: 'tambor terminado', op_envasar_liquida: 'miel líquida envasada', tambor_reabrir: 'tambor reabierto', tambor_corregir: 'tambor corregido', tambor_anular: 'tambor anulado',
-  op_conteo: 'conteo', op_retiro_manual: 'retiro manual', op_anular: 'deshacer', op_desarmar: 'caja desarmada', op_mezcla: 'mezcla de tambores' };
+  op_conteo: 'conteo', op_retiro_manual: 'retiro manual', op_anular: 'deshacer', op_desarmar: 'caja desarmada', op_mezcla: 'mezcla de tambores', op_devolucion: 'devolución' };
 const esDeRed = (e) => /failed to fetch|networkerror|load failed|network request|fetch failed|err_internet/i.test((e && e.message) || String(e));
 const leerJSON = (k, def) => { try { const v = leer(k); return v ? JSON.parse(v) : def; } catch { return def; } };
 const Cola = {
@@ -2004,17 +2004,19 @@ async function guardarRetiroManual() {
 // ───────── Stock ─────────
 
 PANTALLAS.stock = async () => {
-  app.innerHTML = guia('stock_v6', [
+  app.innerHTML = guia('stock_v7', [
     '<b>Disponibles en bodega</b>: lo que se puede vender, separado en frascos sueltos y cajas. No incluye lo que ya está en pedidos. Solo aparece lo que tiene stock.',
     '<b>Miel líquida</b>: los kilos de restos que quedan para calentar, por miel, y los frascos de líquida ya envasados.',
     '<b>Stock por retirar</b>: lo que ya tiene dueño, pedido por pedido: pendientes por armar y armados esperando retiro. Toca un pedido para abrirlo.',
     '<b>Tambores</b>: cuántos tambores cerrados (sin usar) hay de cada miel, y los abiertos.',
     '¿Un producto no cuadra (por ejemplo, se registró algo de más)? Toca <b>Corregir</b> en su fila, o el botón de arriba, y escribe lo que hay de verdad en la bodega. Para varios productos a la vez, usa el <b>Conteo de inventario</b>.',
+    '<b>Ingresar devolución</b>: cuando te devuelven productos que no se usaron. Suben el stock, pero no cuentan como envasado. Pistolea o busca cada producto (pueden ser varios), ajusta las cantidades y escribe quién devolvió. No pide clave.',
     'Si algo sale en rojo (negativo), hay que revisarlo.',
-  ]) + `<div class="fila-botones"><button class="sec mini" id="refrescar">Actualizar</button><button class="mini" id="btnCorregirStock">✎ Corregir stock</button><button class="sec mini" data-ir="conteo">Conteo de inventario</button></div>
+  ]) + `<div class="fila-botones"><button class="sec mini" id="refrescar">Actualizar</button><button class="mini" id="btnDevolucion">↪️ Ingresar devolución</button><button class="sec mini" id="btnCorregirStock">✎ Corregir stock</button><button class="sec mini" data-ir="conteo">Conteo de inventario</button></div>
   <div id="st"><p class="nota">Cargando…</p></div>`;
   $('#refrescar').onclick = () => ir('stock', {}, { historial: false });
   $('#btnCorregirStock').onclick = () => encolar(() => corregirStock(null, E.ctx.stock || []));
+  $('#btnDevolucion').onclick = () => ingresarDevolucion().catch((e) => { pitido(false); aviso(mensaje(e), 'error'); });
   const [s0, t, peds, lineas, restos] = await Promise.all([
     consulta(sb.from('v_stock').select('*').eq('activo', true)),
     cargarTambores().then(() => [...E.tambores, ...E.cerrados]),
@@ -2058,6 +2060,96 @@ PANTALLAS.stock = async () => {
   c.querySelectorAll('[data-corregir]').forEach((b) => { b.onclick = () => encolar(() => corregirStock(b.dataset.corregir, s)); });
   c.querySelectorAll('[data-restos]').forEach((b) => { b.onclick = () => encolar(() => corregirRestos(restos.find((r) => r.variedad === b.dataset.restos))); });
 };
+
+// Devolución (pedido de Berni, 03-12-2026): alguien le devuelve a la bodega productos que no usó. Suben el stock, no son envasado
+// y no piden clave. Varios productos de una vez, pistoleados o buscados, con quién devolvió.
+// La ventana maneja su propia pistola: no pasa por encolar(), que está esperando a que la ventana se cierre.
+async function ingresarDevolucion() {
+  const lineas = []; let manual = false;
+  const nombres = [...new Set([...E.nombres.values(), 'Berni', 'Maida'])];
+  const pr = dialogo({ titulo: '↪️ Ingresar devolución', aceptar: 'Sumar al stock',
+    html: `<div class="pistola"><label for="devScan">Pistolea lo que te devolvieron</label>
+      <div class="fila"><input id="devScan" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Esperando la pistola…">
+        <button type="button" class="sec" id="devManual">Búsqueda manual</button></div>
+      <ul class="sugerencias" id="devSug"></ul></div>
+      <div id="devLineas"></div>
+      <div class="dos-col"><label>¿Quién devolvió?<input class="dev-quien" list="devNombres" autocomplete="off" placeholder="Ej.: Berni"></label>
+        <label>Nota (opcional)<input class="dev-nota" autocomplete="off" placeholder="Ej.: sobró de la feria"></label></div>
+      <datalist id="devNombres">${nombres.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+      <p class="chico">Suma al stock sin contar como envasado. Se puede deshacer.</p>`,
+    alAceptar: (d) => ({ quien: d.querySelector('.dev-quien').value.trim(), nota: d.querySelector('.dev-nota').value.trim() }) });
+  const caja = [...document.querySelectorAll('.dialogo')].pop();
+  const inp = caja.querySelector('#devScan'); const sug = caja.querySelector('#devSug'); const ok = caja.querySelector('.dlg-ok');
+  const quien = caja.querySelector('.dev-quien');
+  const validar = () => { ok.disabled = !lineas.some((l) => l.cantidad > 0) || !quien.value.trim(); };
+  const pintar = () => {
+    const d = caja.querySelector('#devLineas');
+    d.innerHTML = lineas.length ? `<table class="tabla compacta">${lineas.map((l, k) => { const p = E.productos.get(l.producto) || {};
+      const unidad = p.caja_controlada
+        ? `<select class="dev-uni" data-k="${k}" aria-label="Unidad"><option value="unidad" ${l.unidad === 'unidad' ? 'selected' : ''}>frascos</option><option value="caja" ${l.unidad === 'caja' ? 'selected' : ''}>cajas de ${p.uds_por_caja}</option></select>`
+        : esc(unidadDe(p)[1].replace('sueltas', 'frascos'));
+      return `<tr><td><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i>${esc(p.nombre)}</td>
+        <td class="num"><input type="number" min="0" inputmode="numeric" class="cant-carro dev-cant" data-k="${k}" value="${l.cantidad}" aria-label="Cantidad de ${esc(p.nombre)}"></td>
+        <td>${unidad}</td><td><button type="button" class="mini sec" data-quitar="${k}" aria-label="Quitar">×</button></td></tr>`; }).join('')}</table>`
+      : '<p class="nota">Todavía no hay nada. Pistolea o busca lo que te devolvieron.</p>';
+    d.querySelectorAll('.dev-cant').forEach((i) => { i.oninput = () => { lineas[Number(i.dataset.k)].cantidad = Math.max(0, parseInt(i.value, 10) || 0); validar(); }; });
+    d.querySelectorAll('.dev-uni').forEach((s) => { s.onchange = () => { lineas[Number(s.dataset.k)].unidad = s.value; juntar(); pintar(); }; });
+    d.querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => { lineas.splice(Number(b.dataset.quitar), 1); pintar(); inp.focus(); }; });
+    validar();
+  };
+  // Si dos líneas quedan con el mismo producto y unidad, se suman en una
+  const juntar = () => { for (let i = lineas.length - 1; i > 0; i--) { const j = lineas.findIndex((x, k) => k < i && x.producto === lineas[i].producto && x.unidad === lineas[i].unidad);
+    if (j >= 0) { lineas[j].cantidad += lineas[i].cantidad; lineas.splice(i, 1); } } };
+  const sumar = (p, unidad) => {
+    const l = lineas.find((x) => x.producto === p.id && x.unidad === unidad);
+    if (l) l.cantidad += 1; else lineas.push({ producto: p.id, unidad, cantidad: 1 });
+    pitido(true); pintar();
+  };
+  const salirManual = () => { manual = false; inp.setAttribute('inputmode', 'none'); inp.placeholder = 'Esperando la pistola…'; sug.innerHTML = ''; };
+  const elegir = (p) => { inp.value = ''; salirManual(); sumar(p, 'unidad'); inp.blur(); setTimeout(() => inp.focus({ preventScroll: true }), 30); };
+  inp.addEventListener('input', () => {
+    const q = inp.value.trim();
+    if (!/[a-zñ]/i.test(q)) { sug.innerHTML = ''; return; }
+    const ps = buscarProductos(q);
+    sug.innerHTML = ps.length ? ps.map((p) => `<li><button type="button" data-sug="${p.id}">${esc(p.nombre)}</button></li>`).join('') : '<li class="chico">Ningún producto con ese nombre.</li>';
+    sug.querySelectorAll('[data-sug]').forEach((b) => { b.onmousedown = (ev) => ev.preventDefault(); b.onclick = () => elegir(E.productos.get(b.dataset.sug)); });
+  });
+  inp.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') { inp.value = ''; sug.innerHTML = ''; return; }
+    if (ev.key !== 'Enter' && ev.key !== 'Tab') return;
+    ev.preventDefault();
+    const v = inp.value.trim(); inp.value = ''; sug.innerHTML = '';
+    if (!v) return;
+    if (/[a-zñ]/i.test(v)) { const ps = buscarProductos(v); if (ps.length) elegir(ps[0]); return; }
+    try { const { p, tipo } = buscarCodigo(v); sumar(p, tipo === 'caja' && p.caja_controlada ? 'caja' : 'unidad'); } catch (e) { pitido(false); aviso(mensaje(e), 'error'); }
+    if (manual) salirManual();
+  });
+  inp.addEventListener('blur', () => setTimeout(() => { if (manual && document.activeElement !== inp) salirManual(); }, 150));
+  caja.querySelector('#devManual').onclick = () => { manual = true; inp.setAttribute('inputmode', 'text'); inp.placeholder = 'Código o producto (ej.: ulmo 500)'; inp.blur(); setTimeout(() => inp.focus(), 30); };
+  // Si la pistola escribe sin que el recuadro tenga el foco, los números van igual al recuadro
+  const teclas = (ev) => {
+    const a = document.activeElement;
+    if (!document.body.contains(inp) || a === inp || (a && a.matches('input, select, textarea'))) return;
+    if (/^[0-9]$/.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { ev.preventDefault(); inp.value += ev.key; inp.focus({ preventScroll: true }); }
+  };
+  document.addEventListener('keydown', teclas);
+  quien.oninput = validar;
+  pintar(); inp.focus({ preventScroll: true });
+  const r = await pr; document.removeEventListener('keydown', teclas);
+  if (!r.ok) return;
+  const c = lineas.filter((l) => l.cantidad > 0);
+  if (!c.length || !r.valor.quien) return;
+  encolar(async () => {
+    const texto = textoCarro(c);
+    const res = await rpc('op_devolucion', { p_lineas: c, p_quien: r.valor.quien, p_nota: r.valor.nota || null });
+    pitido(true);
+    aviso(`Devolución de ${r.valor.quien} sumada al stock: ${texto}.`, 'ok', { texto: 'Deshacer', fn: () => encolar(async () => {
+      await rpc('op_anular', { p_operacion: res.operacion, p_motivo: `Devolución deshecha al momento por ${E.nombre}` });
+      aviso('Devolución deshecha.', 'ok'); if (E.pantalla === 'stock') ir('stock', {}, { historial: false });
+    }) });
+    if (E.pantalla === 'stock') ir('stock', {}, { historial: false });
+  });
+}
 
 // Corregir los kilos de restos de una miel (con la clave): se escribe lo que hay de verdad para calentar
 async function corregirRestos(r) {
@@ -2355,9 +2447,9 @@ const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', '
 const ddmm = (d) => d.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit' });
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
 const TIPOS_VERBO = { envasar: 'Envasado', encajar: 'Encajado', desarmar: 'Cajas desarmadas', armar_pack: 'Packs armados', preparar: 'Armado de pedido',
-  retiro: 'Retiro', ajuste: 'Conteo o ajuste', anulacion: 'Deshecho', mezcla: 'Mezcla de tambores', restos: 'Restos de tambor', liquida: 'Miel líquida envasada' };
-const ORDEN_TIPOS = ['envasar', 'liquida', 'mezcla', 'restos', 'encajar', 'armar_pack', 'desarmar', 'preparar', 'retiro', 'ajuste'];
-const ICONOS = { envasar: '🫙', encajar: '📦', desarmar: '🔓', armar_pack: '🎁', preparar: '🧾', retiro: '🚚', ajuste: '📋', anulacion: '↩️', mezcla: '🔀', restos: '🪣', liquida: '🍯' };
+  retiro: 'Retiro', ajuste: 'Conteo o ajuste', anulacion: 'Deshecho', mezcla: 'Mezcla de tambores', restos: 'Restos de tambor', liquida: 'Miel líquida envasada', devolucion: 'Devolución' };
+const ORDEN_TIPOS = ['envasar', 'liquida', 'mezcla', 'restos', 'encajar', 'armar_pack', 'desarmar', 'preparar', 'retiro', 'devolucion', 'ajuste'];
+const ICONOS = { envasar: '🫙', encajar: '📦', desarmar: '🔓', armar_pack: '🎁', preparar: '🧾', retiro: '🚚', ajuste: '📋', anulacion: '↩️', mezcla: '🔀', restos: '🪣', liquida: '🍯', devolucion: '↪️' };
 
 // El historial abre en el calendario del mes: cada día muestra los kilos envasados y si hubo registros.
 // Abajo, los kilos envasados del mes (para las comisiones). Al tocar un día se ve su detalle.
