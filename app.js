@@ -358,7 +358,7 @@ async function cargarLotes() {
   E.lotes = l || []; E.stockLotes = s || [];
 }
 const cargarLotesSilencio = () => cargarLotes().catch(() => null);
-const fechaCorta = (d) => (d ? new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
+const fechaLote = (d) => (d ? new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
 // Lo que hay de un producto en cada lote, en frascos sueltos ('unidad') o cajas ('caja'): "sin lote" primero, después del más antiguo al más nuevo
 function lotesDisponibles(p, unidad, disp = true) {
   return (E.stockLotes || []).filter((x) => x.producto_id === p.id)
@@ -389,7 +389,7 @@ function opcionesTodosLotes(p, elegido) {
   const ls = (E.lotes || []).filter((l) => l.variedad === p.variedad).sort((a, b) => String(b.dia).localeCompare(String(a.dia)));
   const conProd = ls.find((l) => (l.detalle || []).some((d) => d.producto === p.id));
   const valor = elegido !== undefined && elegido !== null ? elegido : conProd ? conProd.lote : 'sin';
-  return { valor, html: ls.map((l) => `<option value="${esc(l.lote)}" ${l.lote === valor ? 'selected' : ''}>${esc(l.lote)} · envasado ${fechaCorta(l.dia)}</option>`).join('')
+  return { valor, html: ls.map((l) => `<option value="${esc(l.lote)}" ${l.lote === valor ? 'selected' : ''}>${esc(l.lote)} · envasado ${fechaLote(l.dia)}</option>`).join('')
     + `<option value="sin" ${valor === 'sin' ? 'selected' : ''}>Sin lote</option>` };
 }
 const textoLoteElegido = (v) => (!v ? '' : v === 'sin' ? 'sin lote' : `lote ${v}`);
@@ -2257,7 +2257,7 @@ function htmlStockPorLote(s) {
       .sort((a, b) => (a.lote ? 1 : 0) - (b.lote ? 1 : 0) || String(a.dia).localeCompare(String(b.dia)));
     if (!ls.length) return '';
     return `<tr class="lote-prod"><td colspan="3"><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i><b>${esc(p.nombre)}</b></td></tr>` + ls.map((x) => `<tr>
-      <td>${x.lote ? htmlLote(x.lote) : '<span class="chico">Sin lote</span>'}</td><td class="chico">${x.vence ? 'vence ' + fechaCorta(x.vence) : ''}</td>
+      <td>${x.lote ? htmlLote(x.lote) : '<span class="chico">Sin lote</span>'}</td><td class="chico">${x.vence ? 'vence ' + fechaLote(x.vence) : ''}</td>
       <td class="num ${x.disp_sueltas < 0 || x.disp_cajas < 0 ? 'neg' : ''}">${[x.disp_cajas ? plural(x.disp_cajas, 'caja', 'cajas') : '', x.disp_sueltas ? plural(x.disp_sueltas, 'suelto', 'sueltos') : ''].filter(Boolean).join(' + ')}</td></tr>`).join('');
   }).join('');
   if (!filas) return '';
@@ -2785,11 +2785,11 @@ async function buscarLote() {
   const exacto = filas.length > 0;
   if (!exacto) filas = await consulta(sb.from('v_lotes').select('*').like('lote', `${q}%`).order('dia', { ascending: false }).limit(10));
   if (!$('#resLote')) return;
-  const fechaLarga = (d) => { const x = new Date(String(d).slice(0, 10) + 'T12:00:00'); return `${DIAS[x.getDay()]} ${fechaCorta(d)}`; };
+  const fechaLarga = (d) => { const x = new Date(String(d).slice(0, 10) + 'T12:00:00'); return `${DIAS[x.getDay()]} ${fechaLote(d)}`; };
   const origen = (l) => (l.tambor_id ? `tambor n.º ${esc(l.numero)} (cosecha ${MESES[l.cosecha_mes - 1]} ${l.cosecha_anio})${l.identificacion ? ` · ${esc(l.identificacion)}` : ''}` : 'lote agregado a mano');
   const ficha = (l) => {
     const info = `<p>${htmlLote(l.lote)} · <b>${VARIEDADES[l.variedad]}</b>, ${origen(l)}</p>
-      <p>Envasado el <b>${fechaLarga(l.dia)}</b>${l.dia_n ? ` (día ${l.dia_n} de ese tambor)` : ''} · Vence el ${fechaCorta(l.vence)}</p>
+      <p>Envasado el <b>${fechaLarga(l.dia)}</b>${l.dia_n ? ` (día ${l.dia_n} de ese tambor)` : ''} · Vence el ${fechaLote(l.vence)}</p>
       ${(l.detalle || []).length ? `<p class="chico">Ese día se envasó: ${l.detalle.map((d) => `${num(d.unidades)} × ${esc((E.productos.get(d.producto) || {}).nombre || d.producto)}`).join(', ')} (${num(l.kg)} kg)</p>` : ''}
       ${l.nota ? `<p class="chico">📝 ${esc(l.nota)}</p>` : ''}`;
     return `<div class="ficha-lote ${CLASE_VARIEDAD[l.variedad] || ''}">
@@ -3258,7 +3258,7 @@ function pintarCfgLotes() {
   const anios = [...new Set(ls.map((l) => String(l.dia).slice(0, 4)))].sort().reverse();
   const nTerm = (E.lotes || []).length - ls.length;
   c.innerHTML = (ls.length ? anios.map((a) => `<h4 class="cfg-anio">Envasados en ${a}</h4>` + ls.filter((l) => String(l.dia).startsWith(a)).map((l) => `<div class="cfg-fila lote-cfg ${CLASE_VARIEDAD[l.variedad] || ''}">
-      <span>${htmlLote(l.lote)} <span class="chico">${VARIEDADES[l.variedad] || ''} · envasado ${fechaCorta(l.dia)} · ${l.stock_unidades > 0 ? `quedan ${l.stock_unidades} frascos` : 'sin stock'}${l.manual ? ' · a mano' : ''}${l.nota ? ` · ${esc(l.nota)}` : ''}</span></span>
+      <span>${htmlLote(l.lote)} <span class="chico">${VARIEDADES[l.variedad] || ''} · envasado ${fechaLote(l.dia)} · ${l.stock_unidades > 0 ? `quedan ${l.stock_unidades} frascos` : 'sin stock'}${l.manual ? ' · a mano' : ''}${l.nota ? ` · ${esc(l.nota)}` : ''}</span></span>
       ${l.manual ? `<span class="acciones"><button type="button" class="enlace chico" data-editar-lote="${l.id}">Editar</button>${l.con_movimientos ? '' : `<button type="button" class="enlace chico peligro-txt" data-borrar-lote="${l.id}">Borrar</button>`}</span>` : ''}</div>`).join('')).join('')
     : '<p class="nota">No hay lotes con stock.</p>')
     + (nTerm ? `<p class="chico">${enlazar(`${plural(nTerm, 'lote terminado no se muestra', 'lotes terminados no se muestran')}: búscalos en el <b>Historial</b>.`)}</p>` : '');
