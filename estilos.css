@@ -426,20 +426,31 @@ span.falta { color: var(--mal); font-weight: 700; }
 .adjuntos-np { margin-top: .5rem; }
 .slot-archivo { border-top: 1px dashed var(--gris, #B9C3C7); padding-top: .4rem; margin-top: .4rem; }
 
-/* Devolución: una fila por producto con su cantidad (03-12-2026) */
-.dev-cab, .dev-fila { display: grid; grid-template-columns: minmax(0, 1fr) 60px 108px 22px; gap: 6px; align-items: start; }
-.dev-cab { font-size: 13px; font-weight: 700; color: var(--suave); margin: 4px 0 2px; padding-left: 10px; }
-.dev-fila { padding: 3px 0 3px 6px; border-left: 4px solid var(--var, transparent); margin-bottom: 3px; }
+/* Devolución: una fila por producto con su cantidad (03-12-2026). Ventana más ancha; el color de la miel va en el borde del campo */
+.dialogo.ancha { max-width: 640px; }
+.dev-cab, .dev-fila { display: grid; grid-template-columns: minmax(0, 1fr) 64px 118px 22px; gap: 6px; align-items: start; }
+.dev-cab { font-size: 13px; font-weight: 700; color: var(--suave); margin: 4px 0 2px; }
+.dev-fila { margin-bottom: 5px; }
+.dev-fila[class*="v-"] .dev-p { border-left: 4px solid var(--var); }
 .dev-fila .dev-c { text-align: center; padding: 6px 4px; }
 .dev-fila .dev-u { padding: 6px 4px; }
 .dev-fila .dev-u.oculto { display: block !important; visibility: hidden; }
-.dev-fila .cruz { align-self: center; }
+.dev-fila .cruz { align-self: start; margin-top: 8px; }
+.dev-prod .sugerencias button { font-size: 14px; padding: 4px 8px; min-height: 30px; }
 #devMas { margin: 2px 0 12px; }
-/* En el celular: el producto ocupa su propia línea y abajo van cantidad, unidad y la ×; borde de color agrupa la fila */
+/* En el celular: el producto ocupa su propia línea y abajo van cantidad, unidad y la × */
 @media (max-width: 480px) {
   .dialogo-fondo { padding: 8px; }
   .dev-cab { display: none; }
-  .dev-fila { grid-template-columns: 64px minmax(0, 1fr) 22px; padding: 6px 0 6px 8px; border-bottom: 1px solid var(--borde); }
+  .dev-fila { grid-template-columns: 64px minmax(0, 1fr) 22px; padding: 6px 0; border-bottom: 1px solid var(--borde); }
   .dev-fila .dev-prod { grid-column: 1 / -1; }
-  .dev-fila .dev-u.oculto { visibility: hidden; }
 }
+/* Nuevo pedido: lo pistoleado bajo la pistola */
+.np-pist { margin: 4px 0 8px; }
+.np-pist td { vertical-align: middle; }
+/* Búsqueda manual abierta */
+#manual.abierto { background: var(--petroleo-suave); }
+/* Colores para distinguir acciones (03-12-2026): miel = pasa a otra etapa (marcar como usado, desarmar); petróleo = acción principal; rojo = anular */
+button.btn-miel { background: var(--miel); color: #fff; border: 1.5px solid var(--miel); }
+.opciones.modo button[data-modo="desarmar"].elegida { background: var(--miel); border-color: var(--miel); }
+.opciones.modo button[data-modo="desarmar"]:not(.elegida) { border-color: var(--miel); color: #7a6413; }

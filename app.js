@@ -389,9 +389,8 @@ function htmlPistola(texto, extra = '', debajo = '') {
   return `<div class="pistola">
     <label for="scan">${esc(texto)}</label>${extra}
     <div class="fila">
-      <div class="combo"><input id="scan" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Esperando la pistola…">
-        <button type="button" class="flecha" id="todosProd" aria-label="Ver todos los productos" title="Ver todos los productos">▾</button></div>
-      <button type="button" class="sec mini" id="manual">Búsqueda manual</button>
+      <input id="scan" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Esperando la pistola…">
+      <button type="button" class="sec mini" id="manual" aria-expanded="false">Búsqueda manual</button>
     </div>
     <ul class="sugerencias" id="sugerencias"></ul>
     <div class="estado" id="estadoScan"></div>
@@ -415,46 +414,43 @@ function buscarProductos(q, filtro = null) {
     return toks.every((t) => palabras.some((w) => w.startsWith(t)) || (t.length >= 3 && texto.includes(t)));
   }).sort(ordenProductos).slice(0, 8);
 }
-// Todos los productos activos, en el orden de siempre (para la flechita del buscador)
+// Todos los productos activos, en el orden de siempre (para el listado de Búsqueda manual)
 const todosLosProductos = (filtro = null) => [...E.productos.values()].filter((p) => p.activo && (!filtro || filtro(p))).sort(ordenProductos);
+// Nombre para las listas donde se eligen cajas (Encajar y Desarmar): "Ulmo 300 g – caja de 12"
+const nombreConCaja = (p) => (p.id === 'pack' ? `${p.nombre} (cajita de regalo)` : p.caja_controlada ? `${p.nombre} – caja de ${p.uds_por_caja}` : p.nombre);
 // Pinta una lista de productos para tocar (sugerencias al escribir o, con todos = true, el listado completo con barra de desplazamiento)
-function listaProductos(ul, ps, alElegir, vacio, todos = false) {
+function listaProductos(ul, ps, alElegir, vacio, todos = false, etiqueta = null) {
   ul.classList.toggle('todos', todos);
-  ul.innerHTML = ps.length ? ps.map((p) => `<li><button type="button" data-sug="${p.id}"><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i>${esc(p.nombre)}</button></li>`).join('')
+  ul.innerHTML = ps.length ? ps.map((p) => `<li><button type="button" data-sug="${p.id}"><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i>${esc(etiqueta ? etiqueta(p) : p.nombre)}</button></li>`).join('')
     : `<li class="chico">${esc(vacio)}</li>`;
   ul.querySelectorAll('[data-sug]').forEach((b) => { b.onmousedown = (ev) => ev.preventDefault(); b.onclick = () => alElegir(E.productos.get(b.dataset.sug)); });
 }
 
 // alLeer(código): lo que hace la pantalla con un código. alElegir(producto): con un producto elegido por nombre (opcional).
-// filtro(producto): limita las sugerencias (ej.: solo lo que lleva el pedido).
-function activarPistola(alLeer, alElegir = null, filtro = null) {
+// filtro(producto): limita las sugerencias (ej.: solo lo que lleva el pedido). etiqueta(producto): cómo se nombra en la lista.
+// Una sola sección de pistola en toda la app: «Búsqueda manual ▾» despliega el listado de productos y deja escribir el nombre o el código.
+function activarPistola(alLeer, alElegir = null, filtro = null, etiqueta = null) {
   const inp = $('#scan'); if (!inp) return;
+  const btn = $('#manual');
+  if (alElegir) btn.textContent = 'Búsqueda manual ▾';
   let manual = false;
   const estado = () => {
     const s = $('#estadoScan'); if (!s) return;
-    s.textContent = document.activeElement !== inp ? 'Toca el recuadro para volver a pistolear.'
-      : manual ? (alElegir ? 'Escribe el código y aprieta Enter, o el nombre del producto y elígelo.' : 'Escribe el código y aprieta Enter.') : '';
+    s.textContent = manual ? (alElegir ? 'Elige el producto en la lista, o toca el recuadro y escribe el nombre o el código.' : 'Escribe el código y aprieta Enter.')
+      : document.activeElement !== inp ? 'Toca el recuadro para volver a pistolear.' : '';
   };
   const sug = $('#sugerencias');
   const limpiarSug = () => { if (sug) { sug.innerHTML = ''; sug.classList.remove('todos'); } };
-  const salirManual = () => { manual = false; inp.setAttribute('inputmode', 'none'); inp.placeholder = 'Esperando la pistola…'; };
-  const elegir = (p) => { inp.value = ''; limpiarSug(); salirManual(); encolar(() => alElegir(p)); inp.blur(); };
+  const salirManual = () => { manual = false; inp.setAttribute('inputmode', 'none'); inp.placeholder = 'Esperando la pistola…'; btn.setAttribute('aria-expanded', 'false'); btn.classList.remove('abierto'); limpiarSug(); estado(); };
+  const elegir = (p) => { inp.value = ''; salirManual(); encolar(() => alElegir(p)); inp.blur(); };
+  const vacio = filtro ? 'Ningún producto de aquí con ese nombre.' : 'Ningún producto con ese nombre.';
   const pintarSug = () => {
-    if (!sug) return;
+    if (!sug || !alElegir) return;
     const q = inp.value.trim();
-    if (!alElegir || !/[a-zñ]/i.test(q)) { limpiarSug(); return; } // la pistola solo manda números: así no parpadea
-    listaProductos(sug, buscarProductos(q, filtro), elegir, filtro ? 'Ningún producto de este pedido con ese nombre.' : 'Ningún producto con ese nombre.');
+    if (/[a-zñ]/i.test(q)) listaProductos(sug, buscarProductos(q, filtro), elegir, vacio, false, etiqueta);
+    else if (manual && !q) listaProductos(sug, todosLosProductos(filtro), elegir, 'No hay productos para elegir aquí.', true, etiqueta);
+    else limpiarSug(); // la pistola solo manda números: así no parpadea
   };
-  // Flechita: despliega todos los productos (los que admite la pantalla), sin escribir nada
-  const todos = $('#todosProd');
-  if (todos) {
-    todos.classList.toggle('oculto', !alElegir);
-    todos.onmousedown = (ev) => ev.preventDefault();
-    todos.onclick = () => {
-      if (sug.classList.contains('todos')) { limpiarSug(); return; }
-      inp.value = ''; listaProductos(sug, todosLosProductos(filtro), elegir, 'No hay productos para elegir aquí.', true);
-    };
-  }
   const enfocar = () => {
     if ($('#scan') !== inp) return; // ya se cambió de pantalla
     const a = document.activeElement;
@@ -463,25 +459,33 @@ function activarPistola(alLeer, alElegir = null, filtro = null) {
   };
   inp.addEventListener('input', pintarSug);
   inp.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') { inp.value = ''; limpiarSug(); return; }
+    if (ev.key === 'Escape') { inp.value = ''; salirManual(); return; }
     if (ev.key !== 'Enter' && ev.key !== 'Tab') return;
     ev.preventDefault();
     const v = inp.value.trim();
     if (alElegir && /[a-zñ]/i.test(v)) { const ps = buscarProductos(v, filtro); if (ps.length) elegir(ps[0]); return; } // Enter con texto = primera sugerencia
-    inp.value = ''; limpiarSug();
+    inp.value = '';
     if (v) encolar(() => alLeer(v));
     if (manual) { salirManual(); inp.blur(); }
   });
   inp.addEventListener('focus', estado);
+  // En Búsqueda manual, tocar el recuadro abre el teclado para escribir (el listado se ve sin teclado)
+  inp.addEventListener('click', () => {
+    if (!manual || inp.getAttribute('inputmode') === 'text') return;
+    inp.setAttribute('inputmode', 'text'); inp.blur(); setTimeout(() => inp.focus(), 30);
+  });
   inp.addEventListener('blur', () => setTimeout(() => {
     // Si dejó "Búsqueda manual" sin terminar, vuelve al modo pistola (si no, el teclado reaparece cada vez)
-    if (manual && document.activeElement !== inp) { salirManual(); limpiarSug(); }
+    if (manual && document.activeElement !== inp) salirManual();
     enfocar();
   }, 150));
-  $('#manual').onclick = () => {
-    manual = true; inp.setAttribute('inputmode', 'text');
-    inp.placeholder = alElegir ? 'Código o producto (ej.: balde)' : 'Escribe el código';
-    inp.blur(); setTimeout(() => { inp.focus(); estado(); }, 30);
+  btn.onmousedown = (ev) => ev.preventDefault();
+  btn.onclick = () => {
+    if (manual) { inp.value = ''; salirManual(); enfocar(); return; } // segundo toque: cierra el listado
+    manual = true; btn.setAttribute('aria-expanded', 'true'); btn.classList.add('abierto');
+    inp.placeholder = alElegir ? 'Toca aquí para escribir, o elige abajo' : 'Escribe el código';
+    if (!alElegir) inp.setAttribute('inputmode', 'text');
+    inp.value = ''; inp.blur(); setTimeout(() => { inp.focus(); pintarSug(); estado(); }, 30);
   };
   enfocar(); pintarLog();
 }
@@ -992,29 +996,20 @@ async function envasar(p, sueltas, cajas) {
 
 // ───────── Encajar (cajas de 12, cajas de 10 y packs) ─────────
 
-// Se pistolea la caja de 12 o la cajita del pack; las cajas de 10 (500 g y 1 kg) y cualquier caja sin etiqueta van en "Encajar sin pistolear".
+// Se pistolea la caja de 12 o la cajita del pack; las cajas de 10 (500 g y 1 kg) y cualquier caja sin etiqueta se eligen en Búsqueda manual.
 PANTALLAS.encajar = () => {
   const encajables = [...E.productos.values()].filter((p) => p.activo && (p.caja_controlada || p.id === 'pack'));
   const conCaja = encajables.filter((p) => p.caja_controlada);
   app.innerHTML = `<div class="opciones modo" id="modoEnc"><button type="button" data-modo="encajar" class="elegida">📦 Encajar</button><button type="button" data-modo="desarmar">🔓 Desarmar caja</button></div>
-  <p class="nota oculto" id="notaDesarmar">Para sacar frascos de una caja ya armada (un encargo o un pack regalo): pistolea la caja y toca <b>Guardar</b>. La caja se descuenta y sus frascos pasan a sueltos; después regístralos donde vayan (pedido, retiro manual o pack).</p>` + guia('encajar_v3', [
+  <p class="nota oculto" id="notaDesarmar">Para sacar frascos de una caja ya armada (un encargo o un pack regalo): pistolea la caja (o elígela en <b>Búsqueda manual</b>) y toca <b>Guardar</b>. La caja se descuenta y sus frascos pasan a sueltos; después regístralos donde vayan (pedido, retiro manual o pack).</p>` + guia('encajar_v4', [
     '<b>Cajas de 12</b> (300 y 550 g): junta 12 frascos sueltos del mismo producto en su caja y pistolea el <b>código de la caja</b>, no el del frasco.',
     '<b>Packs 3 × 300 g</b>: arma la cajita con 1 frasco de Ulmo, 1 de Bosque Nativo y 1 de Quillay de 300 g y pistolea el <b>código de la cajita</b>.',
-    '<b>Cajas de 10</b> (500 g y 1 kg) y cualquier caja sin código o sin etiqueta: usa el recuadro de abajo, <b>Encajar sin pistolear</b>. Elige el producto y toca <b>Añadir caja</b> una vez por cada caja.',
-    'También puedes tocar <b>Búsqueda manual</b> y escribir el código o el nombre del producto (ej.: "ulmo 1kg", "pack"): las opciones aparecen mientras escribes.',
+    '<b>Cajas de 10</b> (500 g y 1 kg) y cualquier caja sin código o sin etiqueta: toca <b>Búsqueda manual ▾</b> y elige la caja en la lista (ej.: "Ulmo 1 kg – caja de 10"). Cada vez que la eliges suma una caja. También puedes tocar el recuadro y escribir el nombre.',
     'Lo que pistoleas queda en la lista; con <b>−</b> y <b>+</b> corriges la cantidad y la <b>×</b> quita una línea.',
     'Al terminar, toca <b>Guardar</b>: cada caja suma 1 caja al stock y descuenta sus frascos sueltos (12 o 10; el pack, 1 de cada variedad).',
     '¿Vas a sacar frascos de una caja ya armada? Arriba elige <b>Desarmar caja</b> y pistolea la caja: al guardar, sus frascos pasan a sueltos.',
-  ]) + htmlPistola('Pistolea la caja o la cajita del pack', '', htmlBorrador()) + `
-  <section class="tarjeta"><h3 id="titSinPist">Encajar sin pistolear</h3><p class="nota">Para cajas sin código o etiqueta.</p>
-    <div class="fila-botones"><select id="encProd" aria-label="Producto"></select>
-    <button type="button" id="encManual">Añadir caja</button></div></section>`;
+  ]) + htmlPistola('Pistolea la caja o la cajita del pack', '', htmlBorrador());
   E.ctx.borrador = []; E.ctx.activa = null; E.ctx.modo = 'encajar';
-  const pintarSelect = () => {
-    const lista = E.ctx.modo === 'desarmar' ? conCaja : encajables;
-    $('#encProd').innerHTML = lista.map((p) => `<option value="${p.id}" ${p.id === E.ultimoEncajable ? 'selected' : ''}>${esc(p.nombre)}${p.id === 'pack' ? '' : ` · caja de ${p.uds_por_caja}`}</option>`).join('');
-  };
-  pintarSelect();
   prepararBorrador({ continuar: 'Continuar encajando', guardar: guardarEncajado });
   // Encajar o desarmar: cambia lo que hace la pistola. Lo que ya está en la lista se guarda tal cual.
   $('#modoEnc').querySelectorAll('[data-modo]').forEach((b) => {
@@ -1023,12 +1018,9 @@ PANTALLAS.encajar = () => {
       $('#modoEnc').querySelectorAll('[data-modo]').forEach((x) => x.classList.toggle('elegida', x === b));
       $('#notaDesarmar').classList.toggle('oculto', !des);
       $('label[for="scan"]').textContent = des ? 'Pistolea la caja que vas a abrir' : 'Pistolea la caja o la cajita del pack';
-      $('#titSinPist').textContent = des ? 'Desarmar sin pistolear' : 'Encajar sin pistolear';
-      $('#encManual').textContent = des ? 'Desarmar caja' : 'Añadir caja';
-      pintarSelect(); enfocarScan();
+      enfocarScan();
     };
   });
-  $('#encProd').onchange = () => { E.ultimoEncajable = $('#encProd').value; };
   const porProducto = async (p) => {
     if (E.ctx.modo === 'desarmar') {
       if (!p.caja_controlada) throw new Error(`${p.nombre} no tiene caja para desarmar.`);
@@ -1038,14 +1030,13 @@ PANTALLAS.encajar = () => {
     if (p.caja_controlada) return encajar(p);
     throw new Error(`${p.nombre} no se encaja.`);
   };
-  // Cada toque agrega una caja (se graban en orden, aunque se toque rápido)
-  $('#encManual').onclick = () => { const p = E.productos.get($('#encProd').value); E.ultimoEncajable = p.id; encolar(() => porProducto(p)); };
+  // Pistola o Búsqueda manual (el listado nombra cada caja: "Ulmo 500 g – caja de 10"); cada elección agrega una caja
   activarPistola(async (cod) => {
     const { p, tipo } = buscarCodigo(cod);
     if (p.id === 'pack' || tipo === 'caja') return porProducto(p);
-    if (p.caja_controlada) throw new Error(`${p.nombre}: ese es el código del frasco. Pistolea el de la caja${p.uds_por_caja === 10 ? ', o usa el recuadro de abajo' : ''}.`);
+    if (p.caja_controlada) throw new Error(`${p.nombre}: ese es el código del frasco. Pistolea el de la caja${p.uds_por_caja === 10 ? ', o elígela en Búsqueda manual' : ''}.`);
     throw new Error(`${p.nombre} no se encaja.`);
-  }, porProducto, (p) => (E.ctx.modo === 'desarmar' ? p.caja_controlada : p.caja_controlada || p.id === 'pack'));
+  }, porProducto, (p) => (E.ctx.modo === 'desarmar' ? p.caja_controlada : p.caja_controlada || p.id === 'pack'), nombreConCaja);
 };
 PANTALLAS.pack = () => PANTALLAS.encajar(); // enlaces antiguos
 
@@ -1553,12 +1544,12 @@ PANTALLAS.pedido = async ({ id } = {}) => {
     return `<div><h4>${etiqueta}</h4><table class="tabla compacta">${g === 300 ? filaPack(PACKS[0]) : ''}${mez.map(filaPack).join('')}
       ${una.length ? `<tr><th colspan="2" class="sub">Una variedad</th></tr>${una.map(filaPack).join('')}` : ''}</table></div>`;
   };
-  app.innerHTML = (id ? '<p class="aviso-inicio" id="npEditando">Cargando el pedido…</p>' : '') + guia('pedido_v5', [
+  app.innerHTML = (id ? '<p class="aviso-inicio" id="npEditando">Cargando el pedido…</p>' : '') + guia('pedido_v6', [
     'Elige a quién va el pedido.',
     'Para <b>Mercado Libre</b>, sube el PDF del envío a Full (el inbound, que la Pipa llama listado de productos): la app reconoce los productos y packs y los agrega. Ahí mismo sube las <b>etiquetas de bultos</b> y los <b>códigos y frágil</b>, cada uno en su lugar.',
     'Para <b>Creado en Chile</b>, sube su Excel: la app suma lo de todas las tiendas y guarda cuánto va a cada una.',
     'En cualquier pedido puedes adjuntar archivos para la Pipa en la misma sección: ella los descarga al armar.',
-    'También puedes escribir las cantidades en <b>Productos</b> y en <b>Packs</b>. Los packs se convierten solos en frascos y abajo ves el total. Las secciones se pueden cerrar sin perder lo escrito.',
+    'En <b>Berni</b> y <b>Cliente</b> puedes pistolear o elegir en <b>Búsqueda manual ▾</b>: cada producto aparece bajo la pistola con sus casillas de cajas y unidades, para escribir la cantidad. También puedes escribir las cantidades en <b>Productos</b> y en <b>Packs</b>. Los packs se convierten solos en frascos y abajo ves el total. Las secciones se pueden cerrar sin perder lo escrito.',
     'Crear el pedido solo lo <b>carga</b>: queda pendiente en <b>Pedidos</b>, por armar, y su stock queda apartado.',
   ]) + `<section class="tarjeta"><h3>¿A quién va?</h3><div id="npDestino"></div></section>
   <div id="npArchivo"></div>
@@ -1602,7 +1593,7 @@ PANTALLAS.pedido = async ({ id } = {}) => {
   }
   pintarDestino(); pintarArchivo();
   app.querySelectorAll('[data-np], [data-pack]').forEach((i) => {
-    i.oninput = actualizarResumenPedido;
+    i.oninput = () => { actualizarResumenPedido(); pintarPistoleadosNp(); };
     // Si la pistola escribe en una casilla de cantidad (13 números + Enter), es un producto: se devuelve el valor y se suma el pistoleado
     i.onfocus = () => { i.dataset.antes = i.value; };
     i.onkeydown = (ev) => {
@@ -1622,14 +1613,56 @@ PANTALLAS.pedido = async ({ id } = {}) => {
   const dl = $('#clientes'); if (dl) dl.innerHTML = cl.map((c) => `<option value="${esc(c.cliente)}">`).join('');
 };
 
-// Un producto pistoleado en Nuevo pedido suma 1 en su casilla (la cajita de 300 g, en Packs)
-function sumarPistoleadoAlPedido(p, unidad) {
-  const ok = p.id === 'pack' ? sumarCampo('[data-pack="cajita"]', 1)
-    : sumarCampo(`[data-np="${p.id}"][data-unidad="${unidad === 'caja' && p.caja_controlada ? 'caja' : 'unidad'}"]`, 1);
-  if (!ok) throw new Error(`${p.nombre} no está en la lista de productos.`);
+// Un producto pistoleado en Nuevo pedido suma 1 en su casilla (la cajita de 300 g, en Packs).
+// Elegido en Búsqueda manual (manual = true) no suma nada: aparece en la lista de arriba con el cursor en su cantidad, para escribirla.
+function sumarPistoleadoAlPedido(p, unidad, manual = false) {
+  const sel = p.id === 'pack' ? '[data-pack="cajita"]' : `[data-np="${p.id}"][data-unidad="${unidad === 'caja' && p.caja_controlada ? 'caja' : 'unidad'}"]`;
+  if (!app.querySelector(sel)) throw new Error(`${p.nombre} no está en la lista de productos.`);
+  (E.ctx.np.vistos = E.ctx.np.vistos || new Set()).add(p.id);
+  if (!manual) {
+    sumarCampo(sel, 1);
+    registrar(true, `${p.nombre} +1 ${unidad === 'caja' && p.caja_controlada ? 'caja' : p.id === 'pack' ? 'pack' : 'unidad'}`);
+  }
   if (p.id === 'pack') $('#secPacks').open = true; else $('#secProd').open = true;
-  registrar(true, `${p.nombre} +1 ${unidad === 'caja' && p.caja_controlada ? 'caja' : p.id === 'pack' ? 'pack' : 'unidad'}`);
-  actualizarResumenPedido();
+  actualizarResumenPedido(); pintarPistoleadosNp(manual ? p.id : null);
+}
+
+// Lista de lo pistoleado o elegido en Nuevo pedido (Berni y Cliente), justo bajo la pistola: una fila por producto con sus
+// cajas y unidades, que se escriben ahí mismo. Es un espejo de las casillas de Productos y Packs (lo que se escribe aquí va allá).
+function pintarPistoleadosNp(enfocar = null) {
+  const d = $('#npPist'); if (!d) return;
+  const np = E.ctx.np; np.vistos = np.vistos || new Set();
+  const casilla = (id, u) => (id === 'pack' ? app.querySelector('[data-pack="cajita"]') : app.querySelector(`[data-np="${id}"][data-unidad="${u}"]`));
+  app.querySelectorAll('[data-np]').forEach((i) => { if (parseInt(i.value, 10) > 0) np.vistos.add(i.dataset.np); });
+  if (parseInt((casilla('pack') || {}).value, 10) > 0) np.vistos.add('pack');
+  const ps = [...np.vistos].map((id) => E.productos.get(id)).filter(Boolean).sort(ordenProductos);
+  const caja = (p, u, ph) => `<input type="number" min="0" inputmode="numeric" class="cant-carro" data-espejo="${p.id}" data-u="${u}" value="${esc((casilla(p.id, u) || {}).value || '')}" placeholder="${ph}" aria-label="${u === 'caja' ? 'Cajas' : 'Unidades'} de ${esc(p.nombre)}">`;
+  d.innerHTML = ps.length ? `<table class="tabla compacta np-pist"><tr><th>Producto</th><th class="num">Cajas</th><th class="num">Unidades</th><th></th></tr>
+    ${ps.map((p) => `<tr><td><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i>${esc(p.id === 'pack' ? 'Cajita de regalo 3 × 300 g' : p.nombre)}</td>
+      <td class="num">${p.caja_controlada ? caja(p, 'caja', `de ${p.uds_por_caja}`) : '<span class="chico">—</span>'}</td>
+      <td class="num">${caja(p, 'unidad', p.id === 'pack' ? 'packs' : '0')}</td>
+      <td><button type="button" class="cruz" data-quitar-esp="${p.id}" aria-label="Quitar ${esc(p.nombre)}">×</button></td></tr>`).join('')}</table>` : '';
+  d.querySelectorAll('[data-espejo]').forEach((i) => {
+    const c = casilla(i.dataset.espejo, i.dataset.u);
+    i.oninput = () => { if (c) c.value = i.value; actualizarResumenPedido(); };
+    // Si la pistola escribe en la cantidad, el código se separa y se suma como pistoleado
+    i.onkeydown = (ev) => {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault(); const v = i.value.trim();
+      if (v.length < 8) { enfocarScan(); return; }
+      const cod = codigoDesde(v); i.value = cod !== v && v.endsWith(cod) ? v.slice(0, v.length - cod.length) : (c ? c.value : '');
+      if (c) c.value = i.value; actualizarResumenPedido();
+      encolar(async () => { const { p, tipo } = buscarCodigo(cod); sumarPistoleadoAlPedido(p, tipo === 'caja' ? 'caja' : 'unidad'); });
+    };
+  });
+  d.querySelectorAll('[data-quitar-esp]').forEach((b) => {
+    b.onclick = () => {
+      const id = b.dataset.quitarEsp; np.vistos.delete(id);
+      ['caja', 'unidad'].forEach((u) => { const c = casilla(id, u); if (c) c.value = ''; });
+      actualizarResumenPedido(); pintarPistoleadosNp(); enfocarScan();
+    };
+  });
+  if (enfocar) { const i = d.querySelector(`[data-espejo="${enfocar}"][data-u="unidad"]`); if (i) { i.focus(); i.select(); } }
 }
 
 // Archivos que se suben al crear o guardar el pedido, cada uno con su grupo (el mismo archivo no se agrega dos veces)
@@ -1684,10 +1717,10 @@ function pintarArchivo() {
   // Los archivos para la Pipa van en esta misma sección: en Meli, cada tipo en su lugar; en los demás, uno solo
   const otros = htmlSlot('otro', '📎 Archivos para la Pipa (opcional)');
   if (np.destino === 'berni' || np.destino === 'cliente') { // pedidos que se arman a mano: se pueden pistolear
-    c.innerHTML = `<section class="tarjeta">${htmlPistola('Pistolea los productos del pedido (o escríbelos abajo)')}<div class="adjuntos-np">${otros}</div></section>`;
+    c.innerHTML = `<section class="tarjeta">${htmlPistola('Pistolea los productos del pedido, o búscalos', '', '<div id="npPist"></div>')}<div class="adjuntos-np">${otros}</div></section>`;
     activarPistola(async (cod) => { const { p, tipo } = buscarCodigo(cod); sumarPistoleadoAlPedido(p, tipo === 'caja' ? 'caja' : 'unidad'); },
-      async (p) => sumarPistoleadoAlPedido(p, 'unidad'));
-    pintarSlots(); return;
+      async (p) => sumarPistoleadoAlPedido(p, 'unidad', true), (p) => !p.liquida);
+    pintarSlots(); pintarPistoleadosNp(); return;
   }
   if (!ml && !cech) { c.innerHTML = `<section class="tarjeta">${otros}</section>`; pintarSlots(); return; }
   c.innerHTML = `<section class="tarjeta subir">
@@ -2094,7 +2127,7 @@ async function ingresarDevolucion() {
       <datalist id="devNombres">${nombres.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       <p class="chico">Suma al stock sin contar como envasado. Se puede deshacer.</p>`,
     alAceptar: (d) => ({ quien: d.querySelector('.dev-quien').value.trim(), nota: d.querySelector('.dev-nota').value.trim() }) });
-  const caja = [...document.querySelectorAll('.dialogo')].pop();
+  const caja = [...document.querySelectorAll('.dialogo')].pop(); caja.classList.add('ancha');
   const cont = caja.querySelector('#devFilas'); const ok = caja.querySelector('.dlg-ok'); const quien = caja.querySelector('.dev-quien');
   const filas = [];
   const cantDe = (f) => parseInt(f.cant.value, 10);
@@ -2270,14 +2303,14 @@ function htmlResumenTambores(t) {
 // En la base: sin_abrir = cerrado, abierto = abierto, cerrado = usado.
 
 PANTALLAS.tambores = async () => {
-  app.innerHTML = guia('tambores_v5', [
+  app.innerHTML = guia('tambores_v6', [
     'Arriba ves cuántos tambores <b>cerrados</b> (sin usar) hay de cada miel: son los disponibles en bodega.',
     '<b>Registrar tambores</b>: elige la miel y llena una fila por tambor: número, kilos, mes y año de cosecha (con eso la app arma el lote) y, si quieres, un nombre (por ejemplo, el proveedor).',
     'Con <b>+ Agregar fila</b> aparece otra fila con el número siguiente y la misma cosecha, kilos y nombre de la anterior: cambia solo lo distinto. Al final toca <b>Registrar</b> y se guardan todos. Quedan <b>cerrados</b> hasta que los abras.',
     'La numeración parte de nuevo en 1 cada año de cosecha: el tambor 3 de 2026 y el 3 de 2027 son distintos.',
     '<b>Abrir</b>: cuando empiezas a envasar de él. Puede haber más de uno abierto por miel.',
     '<b>Marcar como usado</b>: cuando ya no envasas miel batida de él. Pasa a <b>Usados</b> y lo que le queda según la app se suma a los <b>restos</b> de esa miel, para miel líquida.',
-    '<b>Terminar</b>: cuando ya no vas a sacar nada más de él, ni para líquida (quedó vacío). Si estaba abierto, también se marca como usado.',
+    '<b>Terminar</b> (en <b>Usados</b>): cuando ya no vas a sacar nada más de él, ni para líquida (quedó vacío). Primero se marca como usado y después se termina.',
     'Los usados se ordenan por año: el año actual queda a la vista y los anteriores se abren al tocarlos.',
     '¿Lo anotaste mal? Usa <b>Corregir</b> (kilos, número, cosecha o nombre) o <b>Anular</b> (si se ingresó por error).',
     'Si le echas miel de un tambor a otro, usa <b>Eché miel de otro tambor</b> (en los abiertos).',
@@ -2367,7 +2400,7 @@ async function pintarTambores() {
     const pct = Math.max(0, Math.min(100, (Number(t.kg_restantes) / Number(t.kg_iniciales)) * 100));
     return `<tr class="${CLASE_VARIEDAD[t.variedad]}"><td>${nombreCelda(t)}${t.local && (t.id > 0 || t.identificacion || t.numero) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}</td><td>${miel(t)}</td>
       <td class="num">${num(t.kg_restantes)} kg<span class="barrita"><i style="width:${pct}%"></i></span></td><td class="num">${num(t.kg_iniciales)} kg</td><td class="num">${num(t.kg_envasados)} kg</td>
-      <td class="acciones">${btn(t, 'usado', 'Marcar como usado', '')}${btn(t, 'terminar', 'Terminar')}${btn(t, 'corregir', 'Corregir')}${btn(t, 'anular', 'Anular', 'peligro')}</td></tr>`;
+      <td class="acciones">${btn(t, 'usado', 'Marcar como usado', 'btn-miel')}${btn(t, 'corregir', 'Corregir')}${btn(t, 'anular', 'Anular', 'peligro')}</td></tr>`;
   };
   c.innerHTML = `<section class="tarjeta"><h3>🟢 Abiertos <span class="chico">(en uso: ${abiertos.length})</span></h3>
       ${abiertos.length ? '<p><button type="button" class="sec mini" id="btnMezclaT">🔀 Eché miel de otro tambor</button></p>' : ''}
@@ -2985,7 +3018,7 @@ PANTALLAS.ayuda = () => {
   <section class="tarjeta"><h3>Varios iguales de una vez</h3>
     <p>En <b>Envasar</b> y al armar un pedido, pistolea el frasco: entra con cantidad 1 y la cambias con − y + (o escribes el número) y tocas <b>Listo</b>. Las cajas se pistolean una por una. En Envasar y Encajar lo pistoleado queda en una lista y se graba al tocar <b>Guardar</b>; si sales sin guardar, la app te avisa. Al armar un pedido, cada frasco se graba al tocar Listo o al pistolear el siguiente.</p>
     <p>En <b>Encajar</b>, con − y + en la lista corriges cuántas cajas van.</p>
-    <p class="chico">Los frascos de 500 g y 1 kg tienen código y se pistolean igual que los demás. Sus cajas de 10 casi nunca llevan etiqueta: se registran en <b>Encajar</b>, en el recuadro "Encajar sin pistolear".</p></section>
+    <p class="chico">Los frascos de 500 g y 1 kg tienen código y se pistolean igual que los demás. Sus cajas de 10 casi nunca llevan etiqueta: se registran en <b>Encajar</b>, eligiéndolas en <b>Búsqueda manual ▾</b>.</p></section>
   <section class="tarjeta"><h3>Lotes</h3>
     <p>Cada tambor tiene su <b>número</b> y su <b>mes y año de cosecha</b> (se anotan al registrarlo en <b>Tambores</b>). Con eso la app arma el lote de cada día de envasado: miel (0 Ulmo, 1 Bosque Nativo, 2 Quillay) + número del tambor + día de envasado de ese tambor + mes y año de cosecha. Ejemplo: <b>0152012026</b> = Ulmo, tambor 15, segundo día, cosecha enero 2026.</p>
     <ul><li>En <b>Envasar</b> se ve el <b>lote de hoy</b> de cada tambor en uso: es el de la etiqueta de abajo del frasco. Registra el envasado el mismo día, para que el lote cuadre.</li>
