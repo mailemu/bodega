@@ -68,13 +68,13 @@ const avisosDe = (r) => (r?.avisos || []).forEach((a) => aviso(a, 'alerta'));
 
 // Ventana de confirmación propia: admite una casilla ("no volver a mostrar") y campos (alAceptar lee sus valores).
 // No pone el foco en "Aceptar", para que un Enter de la pistola no la confirme sin querer.
-function dialogo({ titulo, html, aceptar = 'Aceptar', cancelar = 'Cancelar', casilla = null, alAceptar = null }) {
+function dialogo({ titulo, html, aceptar = 'Aceptar', cancelar = 'Cancelar', casilla = null, alAceptar = null, alAbrir = null }) {
   return new Promise((resolver) => {
     const fondo = document.createElement('div'); fondo.className = 'dialogo-fondo';
     fondo.innerHTML = `<div class="dialogo" role="dialog" aria-modal="true"><h3>${esc(titulo)}</h3><div class="cuerpo">${html}</div>
       ${casilla ? `<label class="check"><input type="checkbox" class="dlg-casilla"> ${esc(casilla)}</label>` : ''}
       <div class="fila-botones"><button type="button" class="dlg-ok">${esc(aceptar)}</button>${cancelar ? `<button type="button" class="sec dlg-no">${esc(cancelar)}</button>` : ''}</div></div>`;
-    document.body.appendChild(fondo);
+    document.body.appendChild(fondo); if (alAbrir) alAbrir(fondo);
     const cerrar = (ok) => {
       const r = { ok, casilla: !!fondo.querySelector('.dlg-casilla')?.checked, valor: ok && alAceptar ? alAceptar(fondo) : null };
       fondo.remove(); resolver(r);
@@ -1182,6 +1182,7 @@ PANTALLAS.pedidos = async () => {
 };
 
 PANTALLAS.preparar = async ({ id }) => {
+  E.ctx.loteLinea = {};
   E.ctx.pend = null;
   app.innerHTML = `<h2 id="titPed">Cargando…</h2><p id="resPed" class="nota"></p>
   <section class="tarjeta archivos oculto" id="archPed"></section>` + guia('preparar_v6', [
@@ -1253,15 +1254,27 @@ async function desarmarEnPedido() {
   const lista = [...enPedido, ...conCaja.filter((p) => !enPedido.includes(p))];
   const r = await dialogo({ titulo: '🔓 Desarmar una caja', aceptar: 'Desarmar',
     html: `<label>Producto<select class="dz-prod">${lista.map((p) => `<option value="${p.id}">${esc(p.nombre)} · caja de ${p.uds_por_caja}</option>`).join('')}</select></label>
+      <label class="dz-lote-et">Lote de la caja (mira la etiqueta)<select class="dz-lote sel-lote"></select></label>
       <label>¿Cuántas cajas?<input class="dz-n" type="number" min="1" max="50" value="1" inputmode="numeric"></label>
-      <p class="chico">La caja se descuenta del stock y sus frascos pasan a sueltos. Después pistolea los frascos que lleva el pedido; los demás quedan sueltos en la bodega.</p>`,
-    alAceptar: (d) => ({ id: d.querySelector('.dz-prod').value, n: parseInt(d.querySelector('.dz-n').value, 10) }) });
+      <p class="chico">La caja se descuenta del stock y sus frascos pasan a sueltos de ese lote. Después pistolea los frascos que lleva el pedido; los demás quedan sueltos en la bodega.</p>`,
+    alAbrir: (d) => {
+      const pintar = () => {
+        const p = E.productos.get(d.querySelector('.dz-prod').value); const o = opcionesLote(p, 'caja', undefined, 1, false);
+        d.querySelector('.dz-lote').innerHTML = o.html; d.querySelector('.dz-lote-et').classList.toggle('oculto', !conLote(p));
+      };
+      d.querySelector('.dz-prod').onchange = pintar; pintar();
+    },
+    alAceptar: (d) => ({ id: d.querySelector('.dz-prod').value, n: parseInt(d.querySelector('.dz-n').value, 10), lote: d.querySelector('.dz-lote').value }) });
   if (!r.ok) { enfocarScan(); return; }
-  const p = E.productos.get(r.valor.id); const n = r.valor.n;
+  const p = E.productos.get(r.valor.id); const n = r.valor.n; const lote = conLote(p) ? r.valor.lote : '';
   if (!(n >= 1 && n <= 50)) throw new Error('Escribe cuántas cajas (de 1 a 50).');
-  const res = await rpc('op_desarmar', { p_producto: p.id, p_cajas: n });
+  const res = await rpc('op_desarmar', { p_producto: p.id, p_cajas: n, p_lote: pLote(lote) });
   avisosDe(res); pitido(true);
-  registrar(true, `${p.nombre}: ${plural(n, 'caja desarmada', 'cajas desarmadas')} (+${n * p.uds_por_caja} frascos sueltos). Pistolea los que lleva el pedido.`, { op: res.operacion });
+  // Los frascos que se pistoleen ahora salen de ese lote
+  const linea = lineas.find((l) => l.producto_id === p.id && l.unidad === 'unidad');
+  if (linea && lote) E.ctx.loteLinea = { ...(E.ctx.loteLinea || {}), [linea.id]: lote };
+  registrar(true, `${p.nombre}: ${plural(n, 'caja desarmada', 'cajas desarmadas')} (+${n * p.uds_por_caja} frascos sueltos${lote ? ', ' + textoLoteElegido(lote) : ''}). Pistolea los que lleva el pedido.`, { op: res.operacion });
+  await cargarLotesSilencio(); if (E.pantalla === 'preparar') pintarPedido();
   enfocarScan();
 }
 async function grabarPend(id) {
@@ -1275,12 +1288,13 @@ function pintarPend(id) {
   if (!l) { c.innerHTML = ''; return; }
   const linea = (E.ctx.lineas || []).find((x) => x.producto_id === l.p.id && x.unidad === 'unidad');
   c.innerHTML = `<div class="pendiente-cant ${CLASE_VARIEDAD[l.p.variedad] || ''}">
-    <div class="que"><b>${esc(l.p.nombre)}</b>${linea ? `<span class="chico">Faltan ${linea.faltan} en el pedido</span>` : ''}</div>
+    <div class="que"><b>${esc(l.p.nombre)}</b>${linea ? `<span class="chico">Faltan ${linea.faltan} en el pedido</span>` : ''}${linea ? htmlLoteLinea(linea) : ''}</div>
     <div class="cant-caja"><span class="etq">Cantidad</span>
       <div class="fila"><button type="button" class="sec paso" id="pMenos" aria-label="Uno menos">−</button>
         <input id="cantPedPend" type="text" inputmode="numeric" autocomplete="off" value="${l.n}" aria-label="Cantidad">
         <button type="button" class="sec paso" id="pMas" aria-label="Uno más">+</button>
         <button type="button" id="okPedPend">Listo</button><button type="button" class="cruz" id="noPedPend" aria-label="Quitar">×</button></div></div></div>`;
+  activarLotesLinea(c);
   const i = $('#cantPedPend');
   const fijar = (n) => { if (Number.isInteger(n) && n >= 1 && n <= 500) { l.n = n; i.value = n; } };
   $('#pMenos').onclick = () => fijar(l.n - 1);
@@ -1431,8 +1445,9 @@ async function preparar(id, p, unidad, desarmar = false, cantidad = 1) {
     const i = E.ctx.lineas.findIndex((x) => x.id === r.linea.id); if (i >= 0) E.ctx.lineas[i] = r.linea;
     E.ctx.pedido = r.pedido; pintarPedido();
   }
-  registrar(true, `${p.nombre} +${cantidad} ${unidad === 'caja' ? (cantidad > 1 ? 'cajas' : 'caja') : (cantidad > 1 ? 'unidades' : 'unidad')}${r.linea.faltan ? ` · faltan ${r.linea.faltan}` : ' · completo'}`,
+  registrar(true, `${p.nombre} +${cantidad} ${unidad === 'caja' ? (cantidad > 1 ? 'cajas' : 'caja') : (cantidad > 1 ? 'unidades' : 'unidad')}${lote ? ' · ' + textoLoteElegido(lote) : ''}${r.linea.faltan ? ` · faltan ${r.linea.faltan}` : ' · completo'}`,
     { op: r.operacion, alDeshacer: () => cargarPedido(id) });
+  cargarLotesSilencio().then(() => { if (E.pantalla === 'preparar' && E.ctx.id === id) pintarPedido(); }); // lo que queda en cada lote
   if (r.pedido.completo) aviso('Pedido armado: pasa a «Por retirar».', 'ok');
 }
 
@@ -2075,6 +2090,7 @@ function pintarFactura() {
 
 PANTALLAS.retiro = async () => {
   E.ctx.carro = [];
+  cargarLotesSilencio().then(() => { if (E.pantalla === 'retiro') pintarCarro(); });
   app.innerHTML = guia('retiro_v5', [
     'Úsalo cuando alguien pasa a la sala y se lleva algo sin un pedido cargado.',
     'Pistolea cada frasco o caja que se lleva; lo que no tiene código (como la miel líquida), elígelo en <b>Búsqueda manual ▾</b>. En la lista puedes cambiar las cantidades.',
@@ -2099,7 +2115,7 @@ PANTALLAS.retiro = async () => {
 
 function sumarAlCarro(p, unidad) {
   const c = E.ctx.carro; const l = c.find((x) => x.producto === p.id && x.unidad === unidad && !x.desarmar);
-  if (l) l.cantidad += 1; else c.push({ producto: p.id, unidad, cantidad: 1 });
+  if (l) l.cantidad += 1; else c.push({ producto: p.id, unidad, cantidad: 1, ...(conLote(p) ? { lote: '' } : {}) });
   pitido(true); pintarCarro();
 }
 // Una de las cajas se abre: se lleva solo algunos frascos y el resto queda suelto en la bodega
@@ -2113,8 +2129,8 @@ async function abrirCajaDelCarro(k) {
   const n = r.valor;
   if (!(n >= 1 && n < p.uds_por_caja)) throw new Error(`Escribe entre 1 y ${p.uds_por_caja - 1} frascos (si se lleva la caja entera, déjala como caja).`);
   l.cantidad -= 1; if (l.cantidad <= 0) c.splice(k, 1);
-  const parcial = c.find((x) => x.producto === p.id && x.desarmar);
-  if (parcial) { parcial.cantidad += n; parcial.desarmar += 1; } else c.push({ producto: p.id, unidad: 'unidad', cantidad: n, desarmar: 1 });
+  const parcial = c.find((x) => x.producto === p.id && x.desarmar && x.lote === l.lote); // los frascos de la caja abierta son de su mismo lote
+  if (parcial) { parcial.cantidad += n; parcial.desarmar += 1; } else c.push({ producto: p.id, unidad: 'unidad', cantidad: n, desarmar: 1, ...('lote' in l ? { lote: l.lote } : {}) });
   pitido(true); pintarCarro(); enfocarScan();
 }
 const textoCarro = (c) => c.filter((l) => l.cantidad > 0).map((l) => `${l.cantidad} ${l.unidad === 'caja' ? (l.cantidad === 1 ? 'caja' : 'cajas') : ''} ${(E.productos.get(l.producto) || {}).nombre}${l.desarmar ? ` (abriendo ${plural(l.desarmar, 'caja', 'cajas')})` : ''}`.replace(/\s+/g, ' ')).join(', ');
@@ -2122,12 +2138,27 @@ function pintarCarro() {
   const d = $('#carro'); if (!d) return;
   const c = E.ctx.carro;
   d.innerHTML = c.length ? `<table class="tabla compacta">${c.map((l, k) => { const p = E.productos.get(l.producto) || {};
-    return `<tr><td><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i>${esc(p.nombre)}</td>
+    let lote = ''; // cajita del lote: el de la etiqueta (sugerido: el más antiguo); la caja abierta usa el lote de sus cajas
+    if ('lote' in l) {
+      const o = opcionesLote(p, l.unidad === 'caja' || l.desarmar ? 'caja' : 'unidad', l.lote, 1, false); l.lote = o.valor;
+      lote = `<div class="lote-linea"><span class="chico">Lote</span><select class="sel-lote" data-lote-c="${k}" aria-label="Lote de ${esc(p.nombre)}">${o.html}</select>${l.desarmar ? '' : `<button type="button" class="enlace chico" data-otro-c="${k}">+ otro lote</button>`}</div>`;
+    }
+    return `<tr><td><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i>${esc(p.nombre)}${lote}</td>
       <td class="num"><input type="number" min="0" inputmode="numeric" class="cant-carro" data-k="${k}" value="${l.cantidad}" aria-label="Cantidad de ${esc(p.nombre)}"></td>
       <td>${l.unidad === 'caja' ? `cajas de ${p.uds_por_caja}<br><button type="button" class="enlace chico" data-abrir="${k}">Solo algunos frascos</button>`
         : l.desarmar ? `frascos <span class="chico">(abre ${plural(l.desarmar, 'caja', 'cajas')}; el resto queda suelto)</span>` : unidadDe(p)[1].replace('sueltas', 'frascos')}</td>
       <td><button type="button" class="mini sec" data-quitar="${k}" aria-label="Quitar">×</button></td></tr>`; }).join('')}</table>`
     : '<p class="nota">Todavía no hay nada. Pistolea lo que se lleva.</p>';
+  d.querySelectorAll('[data-lote-c]').forEach((s) => { s.onchange = () => { c[Number(s.dataset.loteC)].lote = s.value; enfocarScan(); }; });
+  d.querySelectorAll('[data-otro-c]').forEach((b) => {
+    b.onclick = () => {
+      const l = c[Number(b.dataset.otroC)]; const p = E.productos.get(l.producto);
+      const usados = c.filter((y) => y.producto === l.producto && y.unidad === l.unidad && !y.desarmar).map((y) => y.lote);
+      const ls = lotesDisponibles(p, l.unidad).map(valorLote);
+      c.splice(Number(b.dataset.otroC) + 1, 0, { producto: l.producto, unidad: l.unidad, cantidad: 1, lote: ls.find((v) => !usados.includes(v)) || ls[0] || '' });
+      pintarCarro(); enfocarScan();
+    };
+  });
   d.querySelectorAll('[data-abrir]').forEach((b) => { b.onclick = () => encolar(() => abrirCajaDelCarro(Number(b.dataset.abrir))); });
   d.querySelectorAll('.cant-carro').forEach((i) => { i.oninput = () => { c[Number(i.dataset.k)].cantidad = Math.max(0, parseInt(i.value, 10) || 0); actualizarRetiro(); }; });
   d.querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => { c.splice(Number(b.dataset.quitar), 1); pintarCarro(); enfocarScan(); }; });
@@ -2144,10 +2175,12 @@ async function guardarRetiroManual() {
   if (!c.length || !quien) return;
   const texto = textoCarro(c);
   if (!(await confirmar(`${texto}.\nRetiró: ${quien}.`, { titulo: '¿Rebajar del stock?', aceptar: 'Sí, rebajar' }))) return;
-  const r = await rpc('op_retiro_manual', { p_lineas: c, p_quien: quien, p_nota: nota || null });
+  const lineas = c.map((l) => ({ ...l, lote: pLote(l.lote) }));
+  const r = await rpc('op_retiro_manual', { p_lineas: lineas, p_quien: quien, p_nota: nota || null });
   avisosDe(r);
   registrar(true, `Retiro manual (${quien}): ${texto}`, { op: r.operacion, otras: r.desarmes || [] });
   E.ctx.carro = []; $('#retQuien').value = ''; $('#retNota').value = ''; pintarCarro(); enfocarScan();
+  cargarLotesSilencio();
 }
 
 // ───────── Stock ─────────
