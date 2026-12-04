@@ -3358,7 +3358,7 @@ PANTALLAS.ayuda = () => {
     <li>Más tarde: entra al <b>Historial</b> y toca <b>Deshacer</b> en ese registro.</li>
     <li>Un pedido mal cargado: ábrelo en <b>Pedidos</b> y toca <b>Editar pedido</b> (o <b>Anular</b>). Una factura con la cadena equivocada: <b>Corregir cadena</b>.</li>
     <li>Un tambor mal anotado: en <b>Tambores</b>, usa <b>Corregir</b> o <b>Anular</b>. Si lo abriste por error, <b>Deshacer apertura</b> en su fila; si lo marcaste como usado o terminado, <b>Reabrir</b>.</li>
-    <li>Los tambores están <b>cerrados</b> (sin usar, disponibles), <b>abiertos</b> (en uso) o <b>usados</b> (terminados). Cuántos cerrados hay de cada miel se ve en Tambores, en Stock y en el menú.</li></ul></section>
+    <li>Los tambores están <b>cerrados</b> (sin usar, disponibles), <b>abiertos</b> (en uso) o <b>usados</b> (lo que les quedaba pasó al <b>pozo de restos</b> de su miel, uno solo para todos los tambores, de donde sale la miel líquida). Cuántos cerrados hay de cada miel se ve en Tambores, en Stock y en el menú.</li></ul></section>
   <section class="tarjeta"><h3>Pedidos: cargar, armar y retirar</h3><ol>
     <li><b>Cargar</b>: un pedido de supermercado se carga con <b>Subir factura</b> (lee el XML); los de Mercado Libre, Creado en Chile, Berni o clientes, con <b>Nuevo pedido</b>. Cargar no arma nada: el pedido queda <b>pendiente</b> en <b>Pedidos</b>.</li>
     <li><b>Packs</b>: en Nuevo pedido, la sección <b>Packs</b> recibe los packs tal como se vendieron (por ejemplo, 2 × «1 Ulmo + 1 Bosque Nativo · 1 kg»); la app los suma en frascos junto con lo de <b>Productos</b>. La cajita Sabores de 300 g también está ahí. Al armar, el pedido dice qué packs juntar.</li>
