@@ -811,14 +811,12 @@ PANTALLAS.inicio = async () => {
 
 PANTALLAS.envasar = () => {
   E.ctx.borrador = []; E.ctx.activa = null;
-  app.innerHTML = guia('envasar_v6', [
-    'Revisa que cada miel tenga su tambor abierto en <b>Tambores en uso</b> (abajo); si no, ábrelo en <b>Tambores</b>. Ahí ves el <b>lote de hoy</b> de cada tambor: es el que va en la etiqueta de abajo del frasco.',
-    'Pistolea el <b>frasco</b>: entra con cantidad 1. Si son más, cámbiala con <b>−</b> y <b>+</b> (o escribe el número) y toca <b>Listo</b>.',
-    'Las <b>cajas</b> se pistolean una por una: cada lectura suma una caja.',
-    'Sin código (baldes): toca <b>Búsqueda manual ▾</b> y elige en la lista, o toca el recuadro y escribe (ej.: "balde").',
-    'Al terminar, toca <b>Guardar</b>: recién ahí se descuentan los kilos del tambor y se suma al stock. Guarda el mismo día que envasas, para que el lote cuadre. La <b>×</b> quita una línea.',
-    'Si le echas miel de otro tambor al que estás envasando, toca <b>Eché miel de otro tambor</b> (abajo).',
-    '<b>Miel líquida</b> (los restos calentados): toca <b>Envasar miel líquida</b>, elige la miel, el frasco y cuántos envasaste. Se descuenta del pozo de restos de esa miel (todos los tambores juntos), no de un tambor.',
+  app.innerHTML = guia('envasar_v7', [
+    'Revisa en <b>Tambores en uso</b> (abajo) que cada miel tenga su tambor abierto. Ahí está el <b>lote de hoy</b> para la etiqueta.',
+    'Pistolea los frascos (cambia la cantidad con <b>−</b> y <b>+</b>) y las cajas (cada lectura es una caja). Lo que no tiene código: <b>Búsqueda manual ▾</b>.',
+    'Toca <b>Guardar</b> el mismo día que envasas: ahí se descuenta del tambor y se suma al stock.',
+    'Si pasas miel de un tambor a otro, toca <b>Eché miel de otro tambor</b>.',
+    '<b>Miel líquida</b>: toca <b>Envasar miel líquida</b>. Sale de los restos para calentar de esa miel.',
   ]) + `
   ${htmlPistola('Pistolea el frasco o la caja', '', htmlBorrador())}
   <h3>Tambores en uso</h3>
@@ -838,7 +836,7 @@ async function envasarLiquida() {
   const restos = await consulta(sb.from('v_restos').select('*')).catch(() => []);
   const disp = (v) => { const r = restos.find((x) => x.variedad === v); return r ? Number(r.kg_disponibles) : null; };
   const pr = dialogo({ titulo: '🍯 Envasar miel líquida', aceptar: 'Guardar',
-    html: `<label>Miel<select class="lq-var">${Object.entries(VARIEDADES).map(([v, n]) => `<option value="${v}">${n}${disp(v) !== null ? ` · pozo: ~${num(disp(v))} kg` : ''}</option>`).join('')}</select></label>
+    html: `<label>Miel<select class="lq-var">${Object.entries(VARIEDADES).map(([v, n]) => `<option value="${v}">${n}${disp(v) !== null ? ` · restos: ~${num(disp(v))} kg` : ''}</option>`).join('')}</select></label>
       <div class="dos-col"><label>Frasco<select class="lq-g">${FORMATOS_LIQUIDA.map(([g, t]) => `<option value="${g}">${t}</option>`).join('')}</select></label>
         <label>¿Cuántos frascos?<input class="lq-n" type="number" min="1" max="2000" inputmode="numeric"></label></div>
       <p class="chico lq-nota"></p>`,
@@ -846,7 +844,7 @@ async function envasarLiquida() {
   const caja = [...document.querySelectorAll('.dialogo')].pop();
   const nota = () => {
     const v = caja.querySelector('.lq-var').value; const g = Number(caja.querySelector('.lq-g').value); const n = parseInt(caja.querySelector('.lq-n').value, 10) || 0;
-    caja.querySelector('.lq-nota').textContent = `${n ? `Son ${num(n * g / 1000)} kg. ` : ''}Se descuenta del pozo de restos de ${VARIEDADES[v]}${disp(v) !== null ? ` (la app tiene ~${num(disp(v))} kg)` : ''}.`;
+    caja.querySelector('.lq-nota').textContent = `${n ? `Son ${num(n * g / 1000)} kg. ` : ''}Se descuenta de los restos para calentar de ${VARIEDADES[v]}${disp(v) !== null ? ` (la app tiene ~${num(disp(v))} kg)` : ''}.`;
   };
   caja.querySelectorAll('select, input').forEach((x) => { x.oninput = nota; x.onchange = nota; }); nota();
   const r = await pr; if (!r.ok) { enfocarScan(); return; }
@@ -1030,18 +1028,19 @@ async function mezclarTambores() {
   const caja = [...document.querySelectorAll('.dialogo')].pop();
   const sDest = caja.querySelector('.mz-dest'); const sOrig = caja.querySelector('.mz-orig'); const iKg = caja.querySelector('.mz-kg'); const nota = caja.querySelector('.mz-nota');
   let kgEditado = false; iKg.oninput = () => { kgEditado = true; };
-  // Raspados de tambores ya usados (o que no están en la app): solo entra miel al tambor que se envasa
+  // Origen: otro tambor con miel, los restos para calentar (raspados de tambores ya usados) o miel que nunca estuvo en la app
   const ponerKg = () => {
-    const sinId = sOrig.value === 'sin_id'; const o = todos.find((t) => t.id === Number(sOrig.value));
-    nota.textContent = sinId ? 'Para raspados de tambores ya usados o que no están en la app. Solo se suman los kilos al tambor que estás envasando; ningún otro tambor pierde miel.'
-      : 'Si no sabes cuánto fue, deja la mitad. El lote sigue siendo el del tambor que estás envasando. La diferencia se verá en lo que el otro tambor deje al pozo de restos cuando se marque como usado.';
+    const sinId = sOrig.value === 'sin_id'; const deRestos = sOrig.value === 'restos'; const o = todos.find((t) => t.id === Number(sOrig.value));
+    nota.textContent = deRestos ? 'Lo que raspaste de un tambor ya usado: los kilos salen de los restos para calentar de esta miel y se suman al tambor que estás envasando.'
+      : sinId ? 'Solo para miel que nunca estuvo en la app: se suman los kilos al tambor que estás envasando y no se descuentan de ningún lado.'
+      : 'Si no sabes cuánto fue, deja la mitad. El lote sigue siendo el del tambor que estás envasando. La diferencia se verá en lo que el otro tambor deje a los restos para calentar cuando se marque como usado.';
     if (kgEditado) return;
-    iKg.value = sinId ? '' : o ? String(Math.round(Number(o.kg_restantes) / 2 * 10) / 10).replace('.', ',') : '';
+    iKg.value = sinId || deRestos ? '' : o ? String(Math.round(Number(o.kg_restantes) / 2 * 10) / 10).replace('.', ',') : '';
   };
   const pintarOrigen = () => {
     const d = abiertos.find((t) => t.id === Number(sDest.value));
     const ops = todos.filter((t) => t.id !== d.id && t.variedad === d.variedad && Number(t.kg_restantes) > 0);
-    sOrig.innerHTML = ops.map((t) => `<option value="${t.id}">${esc(etq(t))}</option>`).join('') + '<option value="sin_id">Tambor sin identificar (raspados de otros tambores)</option>';
+    sOrig.innerHTML = ops.map((t) => `<option value="${t.id}">${esc(etq(t))}</option>`).join('') + '<option value="restos">De los restos para calentar (tambores ya usados)</option><option value="sin_id">Miel que nunca estuvo en la app</option>';
     kgEditado = false; ponerKg();
   };
   sDest.onchange = pintarOrigen; sOrig.onchange = () => { kgEditado = false; ponerKg(); };
@@ -1050,12 +1049,12 @@ async function mezclarTambores() {
   const r = await pr;
   if (!r.ok) { enfocarScan(); return; }
   const kg = Number(String(r.valor.kg).replace(',', '.'));
-  const origen = r.valor.origen === 'sin_id' ? null : Number(r.valor.origen);
+  const deRestos = r.valor.origen === 'restos'; const origen = r.valor.origen === 'sin_id' || deRestos ? null : Number(r.valor.origen);
   if (!(kg > 0)) throw new Error('Escribe los kilos aproximados (ej.: 5).');
-  const res = await rpc('op_mezcla', { p_destino: r.valor.destino, p_origen: origen, p_kg: kg });
+  const res = await rpc('op_mezcla', { p_destino: r.valor.destino, p_origen: origen, p_kg: kg, p_de_restos: deRestos });
   await cargarTambores(); pintarUsos();
   const d = tamborPorId(r.valor.destino) || res.destino || {}; const o = origen ? tamborPorId(origen) || res.origen || {} : null;
-  const texto = o ? `~${num(kg)} kg del tambor ${nombreTambor(o)} al ${nombreTambor(d)}` : `~${num(kg)} kg de un tambor sin identificar al tambor ${nombreTambor(d)}`;
+  const texto = o ? `~${num(kg)} kg del tambor ${nombreTambor(o)} al ${nombreTambor(d)}` : deRestos ? `~${num(kg)} kg de los restos para calentar al tambor ${nombreTambor(d)}` : `~${num(kg)} kg de miel que no estaba en la app al tambor ${nombreTambor(d)}`;
   registrar(true, `Mezcla: ${texto}`, { op: res.operacion, alDeshacer: async () => { await cargarTambores(); pintarUsos(); } });
   if (!$('#log')) { pitido(true); aviso(`Mezcla registrada: ${texto}.`, 'ok'); }
 }
@@ -1079,14 +1078,11 @@ PANTALLAS.encajar = () => {
   const encajables = [...E.productos.values()].filter((p) => p.activo && (p.caja_controlada || p.id === 'pack'));
   const conCaja = encajables.filter((p) => p.caja_controlada);
   app.innerHTML = `<div class="opciones modo" id="modoEnc"><button type="button" data-modo="encajar" class="elegida">📦 Encajar</button><button type="button" data-modo="desarmar">🔓 Desarmar caja</button></div>
-  <p class="nota oculto" id="notaDesarmar">Para sacar frascos de una caja ya armada (un encargo o un pack regalo): pistolea la caja (o elígela en <b>Búsqueda manual</b>) y toca <b>Guardar</b>. La caja se descuenta y sus frascos pasan a sueltos; después regístralos donde vayan (pedido, retiro manual o pack).</p>` + guia('encajar_v5', [
-    '<b>Cajas de 12</b> (300 y 550 g): junta 12 frascos sueltos del mismo producto en su caja y pistolea el <b>código de la caja</b>, no el del frasco.',
-    '<b>Packs 3 × 300 g</b>: arma la cajita con 1 frasco de Ulmo, 1 de Bosque Nativo y 1 de Quillay de 300 g y pistolea el <b>código de la cajita</b>.',
-    '<b>Cajas de 10</b> (500 g y 1 kg) y cualquier caja sin código o sin etiqueta: toca <b>Búsqueda manual ▾</b> y elige la caja en la lista (ej.: "Ulmo 1 kg – caja de 10"). Cada vez que la eliges suma una caja. También puedes tocar el recuadro y escribir el nombre.',
-    'Lo que pistoleas queda en la lista; con <b>−</b> y <b>+</b> corriges la cantidad y la <b>×</b> quita una línea.',
-    'Al terminar, toca <b>Guardar</b>: cada caja suma 1 caja al stock y descuenta sus frascos sueltos (12 o 10; el pack, 1 de cada variedad).',
-    '¿Vas a sacar frascos de una caja ya armada? Arriba elige <b>Desarmar caja</b> y pistolea la caja: al guardar, sus frascos pasan a sueltos.',
-    '<b>Lote</b>: cada línea trae su cajita con el lote (sugerido: el más antiguo con frascos sueltos). Si encajaste de otro lote, ábrela y elígelo. ¿Cajas de dos lotes? Toca <b>+ otro lote</b> y reparte las cajas entre las dos líneas. Al desarmar, elige el lote de la etiqueta de la caja.',
+  <p class="nota oculto" id="notaDesarmar">Para sacar frascos de una caja ya armada (un encargo o un pack regalo): pistolea la caja (o elígela en <b>Búsqueda manual</b>) y toca <b>Guardar</b>. La caja se descuenta y sus frascos pasan a sueltos; después regístralos donde vayan (pedido, retiro manual o pack).</p>` + guia('encajar_v6', [
+    'Junta los frascos en su caja y pistolea el <b>código de la caja</b>, no el del frasco. Packs 3 × 300 g: pistolea la cajita.',
+    'Cajas sin código (500 g y 1 kg): <b>Búsqueda manual ▾</b>. Cada vez que la eliges suma una caja.',
+    'Toca <b>Guardar</b>: suma las cajas y descuenta sus frascos sueltos.',
+    'Para sacar frascos de una caja armada, elige <b>Desarmar caja</b> arriba.',
   ]) + htmlPistola('Pistolea la caja o la cajita del pack', '', htmlBorrador());
   E.ctx.borrador = []; E.ctx.activa = null; E.ctx.modo = 'encajar';
   prepararBorrador({ continuar: 'Continuar encajando', guardar: guardarEncajado });
@@ -1153,11 +1149,10 @@ async function guardarEncajado(l) {
 
 // Un pedido pasa por tres estados: PENDIENTE (cargado, por armar) → POR RETIRAR (armado y embalado) → RETIRADO (salió del stock)
 PANTALLAS.pedidos = async () => {
-  app.innerHTML = guia('pedidos_v5', [
-    '<b>Nuevo pedido</b> o <b>Subir factura</b> solo <b>cargan</b> el pedido: queda en <b>Pendientes por armar</b> y todavía no toca el stock.',
-    'Cada pedido dice para quién es y la fecha en que se cargó; abajo, cuánto lleva y su nota.',
-    '<b>Armar pedido</b>: lo abres y pistoleas lo que vas juntando. Lo armado queda apartado: deja de aparecer en los disponibles de <b>Stock</b>.',
-    '<b>Retirado</b> se activa cuando el pedido está armado completo; ahí sale del stock de la bodega. Lo que sale sin un pedido cargado va por <b>Retiro manual</b>.',
+  app.innerHTML = guia('pedidos_v6', [
+    '<b>Nuevo pedido</b> o <b>Subir factura</b> cargan el pedido: queda en <b>Pendientes por armar</b>.',
+    '<b>Armar pedido</b>: pistoleas lo que vas juntando y queda apartado.',
+    '<b>Retirado</b>, con el pedido completo, lo descuenta del stock. Lo que sale sin pedido va por <b>Retiro manual</b>.',
   ]) + `<div class="fila-botones"><button class="sec" data-ir="pedido">+ Nuevo pedido</button><button class="sec" data-ir="factura">+ Subir factura</button></div>
   <div id="lista"><p class="nota">Cargando…</p></div>`;
   const [data, archs] = await Promise.all([
@@ -1191,15 +1186,10 @@ PANTALLAS.preparar = async ({ id }) => {
   E.ctx.loteLinea = {};
   E.ctx.pend = null;
   app.innerHTML = `<h2 id="titPed">Cargando…</h2><p id="resPed" class="nota"></p>
-  <section class="tarjeta archivos oculto" id="archPed"></section>` + guia('preparar_v7', [
-    '<b>Armar pedido</b>: pistolea cada frasco o caja a medida que lo juntas. La línea avanza y te avisa si sobra o no está en el pedido. Lo armado queda apartado en el stock.',
-    'El <b>frasco</b> entra con cantidad 1: si son más, cámbiala con <b>−</b> y <b>+</b> (o escribe el número) y toca <b>Listo</b>. Si pistoleas otro, el anterior se graba con su cantidad.',
-    'Las <b>cajas</b> se pistolean una por una: cada lectura es una caja.',
-    '¿Necesitas sacar frascos de una caja cerrada? Toca <b>Desarmar una caja</b> (bajo el recuadro de la pistola): la caja pasa a frascos sueltos y después pistoleas solo los que lleva el pedido. Si faltan frascos sueltos, la app también te lo ofrece.',
-    'Sin pistola o si algo no tiene código: <b>Búsqueda manual ▾</b> muestra lo que lleva el pedido; tócalo para sumarlo.',
-    '<b>Retirado</b>: cuando sale de la bodega; ahí se descuenta del stock. Se activa cuando el pedido está armado completo.',
-    'Si el pedido tiene <b>archivos</b> (inbound, etiquetas, Excel…), están arriba: tócalos para descargarlos.',
-    '<b>Lote</b>: cada producto que falta trae su cajita con el lote y lo que queda de cada uno (ej.: «043022026 · 18 sueltos»). Viene el más antiguo; si usas otro (por ejemplo, unos frascos huachos), elígelo antes de pistolear. Lo pistoleado se descuenta de ese lote.',
+  <section class="tarjeta archivos oculto" id="archPed"></section>` + guia('preparar_v8', [
+    'Pistolea cada frasco (cambia la cantidad con <b>−</b> y <b>+</b>) o caja (cada lectura es una caja) a medida que lo juntas. Lo que no tiene código: <b>Búsqueda manual ▾</b>.',
+    'Si necesitas frascos de una caja cerrada, toca <b>Desarmar una caja</b>.',
+    'Con todo armado, toca <b>Retirado</b> cuando salga de la bodega.',
   ]) + `${htmlPistola('Armar pedido: pistolea cada frasco o caja', '', '<div id="pend"></div><p class="chico-accion"><button type="button" class="enlace chico" id="btnDesarmarPed">🔓 Desarmar una caja</button></p>')}
   <section class="tarjeta"><h3>Lo que lleva el pedido</h3><p class="chico" id="notaPed"></p><div id="packsPed"></div><table class="tabla" id="lineas"></table></section>
   <div class="separador-retiro"><button type="button" class="grande ancho" id="btnRetirar"><b>🚚 Retirado</b><span>Salió de la bodega: se descuenta del stock</span></button></div>
@@ -1666,13 +1656,11 @@ PANTALLAS.pedido = async ({ id } = {}) => {
     return `<div><h4>${etiqueta}</h4><table class="tabla compacta">${g === 300 ? filaPack(PACKS[0]) : ''}${mez.map(filaPack).join('')}
       ${una.length ? `<tr><th colspan="2" class="sub">Una variedad</th></tr>${una.map(filaPack).join('')}` : ''}</table></div>`;
   };
-  app.innerHTML = (id ? '<p class="aviso-inicio" id="npEditando">Cargando el pedido…</p>' : '') + guia('pedido_v7', [
-    'Elige a quién va el pedido.',
-    'Para <b>Mercado Libre</b>, sube el PDF del envío a Full (el inbound, que la Pipa llama listado de productos): la app reconoce los productos y packs y los agrega. Ahí mismo sube las <b>etiquetas de bultos</b> y los <b>códigos y frágil</b>, cada uno en su lugar.',
-    'Para <b>Creado en Chile</b>, sube su Excel: la app suma lo de todas las tiendas y guarda cuánto va a cada una.',
-    'En cualquier pedido puedes adjuntar archivos para la Pipa en la misma sección: ella los descarga al armar.',
-    'En <b>Berni</b> y <b>Cliente</b> puedes pistolear o elegir en <b>Búsqueda manual ▾</b>: cada producto aparece bajo la pistola con sus casillas de cajas y unidades, para escribir la cantidad. También puedes escribir las cantidades en <b>Productos</b> y en <b>Packs</b>. Los packs se convierten solos en frascos y abajo ves el total. Las secciones se pueden cerrar sin perder lo escrito.',
-    'Crear el pedido solo lo <b>carga</b>: queda pendiente en <b>Pedidos</b>, por armar. Todavía no aparta stock: eso pasa cuando se arma.',
+  app.innerHTML = (id ? '<p class="aviso-inicio" id="npEditando">Cargando el pedido…</p>' : '') + guia('pedido_v8', [
+    'Elige a quién va.',
+    '<b>Mercado Libre</b>: sube el PDF del inbound y sus etiquetas. <b>Creado en Chile</b>: sube su Excel. La app agrega los productos sola.',
+    'Los demás: pistolea, elige en <b>Búsqueda manual ▾</b> o escribe las cantidades en <b>Productos</b> y <b>Packs</b>.',
+    'Crear el pedido solo lo carga; el stock se aparta al armarlo.',
   ]) + `<section class="tarjeta"><h3>¿A quién va?</h3><div id="npDestino"></div></section>
   <div id="npArchivo"></div>
   <details class="tarjeta desplegable" id="secProd" open><summary><b>Productos</b> <span class="chico" id="sumProd"></span></summary>
@@ -2026,10 +2014,9 @@ function parsearDTE(texto) {
 }
 
 PANTALLAS.factura = () => {
-  app.innerHTML = guia('factura_v3', [
-    'Subir la factura es <b>cargar un pedido</b> de supermercado sin escribirlo a mano. Queda pendiente en <b>Pedidos</b>: <b>Armar pedido</b> (pistoleando) y, cuando esté armado, <b>Retirado</b>.',
-    'Descarga de Defontana el <b>XML</b> de la factura (no el PDF) y elígelo aquí abajo: la app lee sola los productos y las cajas.',
-    'Marca la cadena (y el CD si es Líder) y aprieta <b>Cargar factura</b>.',
+  app.innerHTML = guia('factura_v4', [
+    'Descarga de Defontana el <b>XML</b> de la factura (no el PDF) y elígelo aquí abajo.',
+    'Marca la cadena (y el CD si es Líder) y toca <b>Cargar factura</b>. Queda en <b>Pedidos</b>, por armar.',
   ]) + `<section class="tarjeta"><label>Archivo XML de la factura
     <input type="file" id="archivoXml" accept=".xml,text/xml,application/xml"></label></section>
   <div id="fac"></div>`;
@@ -2098,12 +2085,10 @@ function pintarFactura() {
 PANTALLAS.retiro = async () => {
   E.ctx.carro = [];
   cargarLotesSilencio().then(() => { if (E.pantalla === 'retiro') pintarCarro(); });
-  app.innerHTML = guia('retiro_v6', [
-    'Úsalo cuando alguien pasa a la sala y se lleva algo sin un pedido cargado.',
-    'Pistolea cada frasco o caja que se lleva; lo que no tiene código (como la miel líquida), elígelo en <b>Búsqueda manual ▾</b>. En la lista puedes cambiar las cantidades.',
-    '¿Abrió una caja y se lleva solo algunos frascos? Pistolea la caja y, en su línea, toca <b>Solo algunos frascos</b>: escribe cuántos se lleva. El resto queda como frascos sueltos.',
-    'Cada línea tiene su <b>lote</b> (viene el más antiguo): elige el de la etiqueta. Si se lleva de dos lotes, toca <b>+ otro lote</b>.',
-    'Escribe quién lo retiró o para qué cliente y aprieta <b>Rebajar del stock</b>. ¿Te equivocaste? Toca <b>Deshacer</b>.',
+  app.innerHTML = guia('retiro_v7', [
+    'Para lo que sale de la bodega sin un pedido cargado.',
+    'Pistolea lo que se lleva (lo que no tiene código: <b>Búsqueda manual ▾</b>). Si abre una caja y se lleva solo algunos frascos, toca <b>Solo algunos frascos</b> en su línea.',
+    'Escribe quién lo retiró y toca <b>Rebajar del stock</b>.',
   ]) + `${htmlPistola('Pistolea lo que se lleva')}
   <section class="tarjeta"><h3>Lo que se lleva</h3><div id="carro"></div></section>
   <section class="tarjeta"><div class="dos-col">
@@ -2194,15 +2179,11 @@ async function guardarRetiroManual() {
 // ───────── Stock ─────────
 
 PANTALLAS.stock = async () => {
-  app.innerHTML = guia('stock_v11', [
-    '<b>Disponibles en bodega</b>: lo que se puede vender, separado en frascos sueltos y cajas. No incluye lo ya armado en pedidos por retirar (lo cargado y sin armar todavía cuenta como disponible). Solo aparece lo que tiene stock.',
-    '<b>Miel líquida</b>: el pozo de restos para calentar de cada miel (todos los tambores juntos), la pérdida estimada y los frascos de líquida ya envasados.',
-    '<b>Stock por retirar</b>: los pedidos cargados, uno por uno: por armar (aún no apartan stock) y armados esperando retiro (ya apartados). Toca un pedido para abrirlo.',
-    '<b>Tambores</b>: cuántos tambores cerrados (sin usar) hay de cada miel, y los abiertos.',
-    '¿Un producto no cuadra (por ejemplo, se registró algo de más)? Toca <b>Corregir</b> en su fila, o el botón de arriba, y escribe lo que hay de verdad en la bodega. Para varios productos a la vez, usa el <b>Conteo de inventario</b>.',
-    '<b>Ingresar devolución</b>: cuando te devuelven productos que no se usaron. Suben el stock, pero no cuentan como envasado. Una fila por producto con su cantidad: pistoléalo, escríbelo o elígelo con la flechita ▾; con <b>+ Agregar otro producto</b> sumas filas. En las mieles, elige el lote de la etiqueta (o «Sin lote»). Escribe quién devolvió. No pide clave.',
-    '<b>Por lote</b> (tócalo para abrirlo): cuánto queda de cada producto en cada lote. Para corregir, <b>Corregir stock</b>: en las mieles se escribe lo que hay de cada lote (cajas y sueltos) y con <b>+ agregar lote</b> sumas uno que falta. «Sin lote» es lo que había antes de los lotes.',
-    'Si algo sale en rojo (negativo), hay que revisarlo.',
+  app.innerHTML = guia('stock_v12', [
+    '<b>Disponibles en bodega</b>: lo que se puede vender, sin lo ya armado en pedidos.',
+    '¿Algo no cuadra? Toca <b>Corregir</b> y escribe lo que hay de verdad. Para muchos productos, usa el <b>Conteo de inventario</b>.',
+    '<b>Ingresar devolución</b>: productos que vuelven sin usar.',
+    'Lo que sale en rojo (negativo) hay que revisarlo.',
   ]) + `<div class="fila-botones"><button class="sec mini" id="refrescar">Actualizar</button><button class="mini" id="btnDevolucion">↪️ Ingresar devolución</button><button class="sec mini" id="btnCorregirStock">✎ Corregir stock</button><button class="sec mini" data-ir="conteo">Conteo de inventario</button></div>
   <div id="st"><p class="nota">Cargando…</p></div>`;
   $('#refrescar').onclick = () => ir('stock', {}, { historial: false });
@@ -2240,10 +2221,10 @@ PANTALLAS.stock = async () => {
   ${htmlStockPorLote(s)}
   ${conRestos.length || liquidos ? `<section class="tarjeta"><h3>🍯 Miel líquida</h3>
     <div class="dos-col">
-      <div><h4>Pozo de restos para calentar</h4>${conRestos.length ? `<table class="tabla compacta stock-tabla">${conRestos.map((r) => `<tr><td><i class="punto ${CLASE_VARIEDAD[r.variedad]}"></i>${VARIEDADES[r.variedad]}</td>
+      <div><h4>Restos disponibles para calentar</h4>${conRestos.length ? `<table class="tabla compacta stock-tabla">${conRestos.map((r) => `<tr><td><i class="punto ${CLASE_VARIEDAD[r.variedad]}"></i>${VARIEDADES[r.variedad]}</td>
         <td class="num ${Number(r.kg_disponibles) < 0 ? 'neg' : ''}">~${num(r.kg_disponibles)} kg</td>
         <td class="acciones"><button type="button" class="enlace chico" data-restos="${r.variedad}">Corregir</button></td></tr>`).join('')}</table>
-        <p class="chico sutil">Un pozo por miel, para todos los tambores juntos: suma lo que les quedaba a los usados según la app y resta la líquida envasada. Si la Pipa pesa lo que hay de verdad, toca <b>Corregir</b>.</p>${htmlPerdidaRestos(restos)}` : '<p class="nota">No hay restos.</p>'}</div>
+        <p class="chico sutil">Suma lo que les quedaba a los tambores usados de cada miel según la app y resta la líquida envasada. Si la Pipa pesa lo que hay de verdad, toca <b>Corregir</b>.</p>${htmlPerdidaRestos(restos)}` : '<p class="nota">No hay restos.</p>'}</div>
       <div><h4>Frascos de líquida envasados</h4>${liquidos ? `<table class="tabla compacta stock-tabla">${liquidos}</table>` : '<p class="nota">No hay frascos de líquida.</p>'}
         <p class="chico">Se envasan en <b>Envasar</b> y salen por <b>Retiro manual</b>.</p></div>
     </div></section>` : ''}
@@ -2403,16 +2384,16 @@ function htmlPerdidaRestos(restos) {
   const con = (restos || []).filter((r) => Number(r.kg_perdida) >= 0.05);
   if (!con.length) return '';
   return `<p class="chico"><b>Pérdida estimada:</b> ${con.map((r) => `${VARIEDADES[r.variedad]} ~${num(r.kg_perdida)} kg`).join(' · ')}.
-    <span class="sutil">Restos que entraron al pozo hace más de un año y no salieron como líquida (la líquida sale primero de lo más antiguo). Ya no se cuentan como disponibles.</span></p>`;
+    <span class="sutil">Restos de hace más de un año que no salieron como líquida (la líquida sale primero de lo más antiguo). Ya no se cuentan como disponibles.</span></p>`;
 }
 
 // Pozo de restos en Tambores: uno por miel, todos los tambores juntos
 function htmlPozoRestos(restos) {
   const con = (restos || []).filter((r) => Math.abs(Number(r.kg_disponibles)) >= 0.05 || Number(r.kg_perdida) >= 0.05);
-  return `<section class="tarjeta"><h3>🪣 Pozo de restos para líquida <span class="chico">(todos los tambores juntos)</span></h3>
+  return `<section class="tarjeta"><h3>🪣 Restos disponibles para calentar <span class="chico">(suma de todo lo que queda por tipo)</span></h3>
     ${con.length ? `<table class="tabla compacta stock-tabla">${con.map((r) => `<tr><td><i class="punto ${CLASE_VARIEDAD[r.variedad]}"></i>${VARIEDADES[r.variedad]}</td>
-      <td class="num ${Number(r.kg_disponibles) < 0 ? 'neg' : ''}">~${num(r.kg_disponibles)} kg</td></tr>`).join('')}</table>` : '<p class="nota">El pozo está vacío.</p>'}
-    <p class="chico sutil">Al marcar un tambor como usado, lo que le queda según la app cae al pozo de su miel; la líquida envasada sale del pozo. Para corregirlo, ve a <b>Stock</b>.</p>${htmlPerdidaRestos(restos)}</section>`;
+      <td class="num ${Number(r.kg_disponibles) < 0 ? 'neg' : ''}">~${num(r.kg_disponibles)} kg</td></tr>`).join('')}</table>` : '<p class="nota">No hay restos.</p>'}
+    <p class="chico sutil">Al marcar un tambor como usado, lo que le queda según la app se suma a los restos de su miel; la líquida envasada sale de ahí. Para corregirlo, ve a <b>Stock</b>.</p>${htmlPerdidaRestos(restos)}</section>`;
 }
 
 // Corregir los kilos de restos de una miel (con la clave): se escribe lo que hay de verdad para calentar
@@ -2536,18 +2517,12 @@ function htmlResumenTambores(t) {
 // En la base: sin_abrir = cerrado, abierto = abierto, cerrado = usado.
 
 PANTALLAS.tambores = async () => {
-  app.innerHTML = guia('tambores_v8', [
-    'Arriba ves cuántos tambores <b>cerrados</b> (sin usar) hay de cada miel: son los disponibles en bodega.',
-    '<b>Registrar tambores</b>: elige la miel y llena una fila por tambor: número, kilos, mes y año de cosecha (con eso la app arma el lote) y, si quieres, un nombre (por ejemplo, el proveedor).',
-    'Con <b>+ Agregar fila</b> aparece otra fila con el número siguiente y la misma cosecha, kilos y nombre de la anterior: cambia solo lo distinto. Al final toca <b>Registrar</b> y se guardan todos. Quedan <b>cerrados</b> hasta que los abras.',
-    'La numeración parte de nuevo en 1 cada año de cosecha: el tambor 3 de 2026 y el 3 de 2027 son distintos.',
-    '<b>Abrir</b>: cuando empiezas a envasar de él. Puede haber más de uno abierto por miel. ¿Lo abriste por error? Toca <b>Deshacer</b> en el aviso, o <b>Deshacer apertura</b> en su fila (mientras no tenga nada envasado): vuelve a Cerrados.',
-    '<b>Marcar como usado</b>: cuando ya no envasas miel batida de él. Pasa a <b>Usados</b> y lo que le queda según la app se suma al <b>pozo de restos</b> de esa miel (uno solo para todos los tambores), para miel líquida.',
-    '<b>Terminar</b> (en <b>Usados</b>): cuando ya no vas a sacar nada más de él, ni para líquida (quedó vacío). Primero se marca como usado y después se termina.',
-    'El <b>pozo de restos</b> (sobre Usados) junta lo que queda de todos los tambores usados, por miel, como lo hace la Pipa. La miel líquida sale de ahí. La columna <b>Al pozo</b> de cada usado dice cuánto le quedaba según la app: compárala con lo que de verdad quedó.',
-    'Los usados se ordenan por año: el año actual queda a la vista y los anteriores se abren al tocarlos.',
-    '¿Lo anotaste mal? Usa <b>Corregir</b> (kilos, número, cosecha o nombre) o <b>Anular</b> (si se ingresó por error).',
-    'Si le echas miel de un tambor a otro, usa <b>Eché miel de otro tambor</b> (en los abiertos).',
+  app.innerHTML = guia('tambores_v9', [
+    '<b>Registrar tambores</b>: una fila por tambor con número, kilos y cosecha. <b>+ Agregar fila</b> copia la anterior.',
+    '<b>Abrir</b>: cuando empiezas a envasar de él.',
+    '<b>Marcar como usado</b>: cuando ya no sacas miel batida. Lo que le queda pasa a los restos para calentar.',
+    '<b>Terminar</b>: cuando quedó vacío.',
+    'Si pasas miel de un tambor a otro, toca <b>Eché miel de otro tambor</b>.',
   ]) + `<div id="resT"></div>
   <hr class="mini-sep">
   <div id="listaT"><p class="nota">Cargando…</p></div>
@@ -2651,9 +2626,9 @@ async function pintarTambores() {
   // Usados agrupados por el año en que se terminaron; el año más reciente queda abierto
   const anio = (t) => new Date(t.cerrado_en || t.abierto_en || t.ingresado_en).getFullYear();
   const anios = [...new Set(usados.map(anio))].sort((a, b) => b - a);
-  const tablaUsados = (ts) => `<div class="tabla-scroll"><table class="tabla compacta tamb-tabla"><tr><th>Tambor</th><th>Miel</th><th class="num">Peso</th><th class="num">Envasado</th><th class="num" title="Lo que le quedaba según la app al marcarlo como usado; pasó al pozo de restos de su miel">Al pozo</th><th></th></tr>
+  const tablaUsados = (ts) => `<div class="tabla-scroll"><table class="tabla compacta tamb-tabla"><tr><th>Tambor</th><th>Miel</th><th class="num">Peso</th><th class="num">Envasado</th><th class="num" title="Lo que le quedaba según la app al marcarlo como usado; pasó a los restos para calentar de su miel">Restos</th><th></th></tr>
     ${ts.map((t) => `<tr class="${CLASE_VARIEDAD[t.variedad]}"><td>${nombreCelda(t)}${t.local && (t.id > 0 || t.identificacion || t.numero) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}
-        <br><span class="chico">${t.estado === 'terminado' ? '✔ Terminado (vacío)' : 'Usado: lo que le quedaba pasó al pozo de restos'}</span></td><td>${miel(t)}</td><td class="num">${num(t.kg_iniciales)} kg</td>
+        ${t.estado === 'terminado' ? '<br><span class="chico">✔ Terminado (vacío)</span>' : ''}</td><td>${miel(t)}</td><td class="num">${num(t.kg_iniciales)} kg</td>
       <td class="num">${num(t.kg_envasados)} kg</td><td class="num">${num(t.kg_restos || 0)} kg</td>
       <td class="acciones">${t.estado === 'cerrado' ? btn(t, 'terminar', 'Terminar', '') : ''}${btn(t, 'reabrir', 'Reabrir')}${btn(t, 'corregir', 'Corregir')}</td></tr>`).join('')}</table></div>`;
   $('#usadosT').innerHTML = `${htmlPozoRestos(restos)}<section class="tarjeta"><h3>✔️ Usados <span class="chico">(${usados.length}: ${usados.filter((t) => t.estado === 'terminado').length} terminados)</span></h3>
@@ -2669,7 +2644,7 @@ async function terminarOtrosAbiertos(otros, v) {
   if (!otros.length) return;
   const r = await dialogo({ titulo: `¿Ya no envasas del ${otros.length === 1 ? 'tambor abierto' : 'los tambores abiertos'}?`,
     html: `<p>Ya ${otros.length === 1 ? 'hay un tambor' : `hay ${otros.length} tambores`} de ${VARIEDADES[v]} abierto${otros.length === 1 ? '' : 's'}: ${otros.map((x) => `<b>${esc(nombreTambor(x))}</b> (quedan ${num(x.kg_restantes)} kg)`).join(', ')}.</p>
-      <p class="chico">Si ya no envasas miel batida de él, pasa a Usados y lo que le quede se suma al pozo de restos de ${VARIEDADES[v]} (para miel líquida).</p>`,
+      <p class="chico">Si ya no envasas miel batida de él, pasa a Usados y lo que le quede se suma a los restos para calentar de ${VARIEDADES[v]} (para miel líquida).</p>`,
     aceptar: otros.length === 1 ? 'Sí, marcar como usado' : 'Sí, marcarlos como usados', cancelar: 'No, siguen abiertos' });
   if (r.ok) for (const x of otros) await rpc('tambor_cerrar', { p_id: x.id });
 }
@@ -2727,18 +2702,18 @@ async function accionTambor(accion, id, lista) {
     await rpc('tambor_desabrir', { p_id: id }); texto = `${nombre} volvió a Cerrados.`;
   } else if (accion === 'usado') {
     const resto = Math.max(0, Number(t.kg_restantes));
-    if (!(await confirmar(`Ya no se envasa miel batida de él: pasa a Usados.${resto ? `\nSegún la app le quedan ${num(resto)} kg: se suman al pozo de restos de ${VARIEDADES[t.variedad]}, para miel líquida.` : ''}`,
+    if (!(await confirmar(`Ya no se envasa miel batida de él: pasa a Usados.${resto ? `\nSegún la app le quedan ${num(resto)} kg: se suman a los restos para calentar de ${VARIEDADES[t.variedad]}, para miel líquida.\nSi echas lo que queda a otro tambor, regístralo después en «Eché miel de otro tambor» → «De los restos para calentar».` : ''}`,
       { titulo: `¿Marcar el tambor ${nombre} como usado?`, aceptar: 'Sí, marcar como usado' }))) return;
     await rpc('tambor_cerrar', { p_id: id });
     texto = `Tambor ${nombre} marcado como usado.`; deshacer = conDeshacer('tambor_reabrir', `${nombre} vuelve a estar abierto.`);
   } else if (accion === 'terminar') {
     const resto = t.estado === 'abierto' ? Math.max(0, Number(t.kg_restantes)) : 0;
-    if (!(await confirmar(`Úsalo cuando ya no vas a sacar nada más de él, ni para miel líquida.${resto ? `\nLos ${num(resto)} kg que le quedan según la app se suman al pozo de restos de ${VARIEDADES[t.variedad]}.` : ''}`,
+    if (!(await confirmar(`Úsalo cuando ya no vas a sacar nada más de él, ni para miel líquida.${resto ? `\nLos ${num(resto)} kg que le quedan según la app se suman a los restos para calentar de ${VARIEDADES[t.variedad]}.` : ''}`,
       { titulo: `¿Terminar el tambor ${nombre}?`, aceptar: 'Sí, terminar' }))) return;
     await rpc('tambor_terminar', { p_id: id });
     texto = `Tambor ${nombre} terminado.`; if (t.estado === 'abierto') deshacer = conDeshacer('tambor_reabrir', `${nombre} vuelve a estar abierto.`);
   } else if (accion === 'reabrir') {
-    if (!(await confirmar(`Vuelve a quedar abierto para envasar.${Number(t.kg_restos) > 0 ? ` Los ${num(t.kg_restos)} kg que pasaron al pozo de restos vuelven al tambor.` : ''}`, { titulo: `¿Reabrir el tambor ${nombre}?`, aceptar: 'Sí, reabrir' }))) return;
+    if (!(await confirmar(`Vuelve a quedar abierto para envasar.${Number(t.kg_restos) > 0 ? ` Los ${num(t.kg_restos)} kg que pasaron a los restos para calentar vuelven al tambor.` : ''}`, { titulo: `¿Reabrir el tambor ${nombre}?`, aceptar: 'Sí, reabrir' }))) return;
     await rpc('tambor_reabrir', { p_id: id });
   } else if (accion === 'corregir') {
     if (!(await pedirClave(`Corregir el tambor ${nombre}`))) return;
@@ -2785,12 +2760,10 @@ const claveDia = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
 
 PANTALLAS.historial = async () => {
   E.ctx.mes = E.ctx.mes || 0; // 0 = este mes, 1 = el anterior…
-  app.innerHTML = guia('historial_v6', [
-    '<b>Buscar un lote</b>: escribe el número de la etiqueta de abajo del frasco (ej.: 0152012026) y la app te dice cuándo se envasó, cuándo vence y de qué tambor salió. Toca la ficha para ir a ese día en el calendario. Con <b>¿A quién se fue?</b> ves a qué pedidos y retiros salieron sus frascos, lo armado por retirar y lo que queda en la bodega.',
-    'El calendario muestra el mes. Cada día tiene un circulito por actividad, con el color de la leyenda de abajo.',
-    '<b>Toca un día</b> para ver su detalle (tócalo de nuevo para cerrarlo). Las acciones seguidas van juntas (si se encajaron 9 cajas, es un solo registro); tócalas para ver cada una.',
-    'Bajo el calendario están los kilos envasados del mes y, más abajo, el detalle por variedad y por producto.',
-    '<b>Deshacer</b> está en el detalle, para cada acción. Crea un movimiento contrario: nada se borra.',
+  app.innerHTML = guia('historial_v7', [
+    '<b>Buscar un lote</b>: escribe el número de la etiqueta y verás cuándo se envasó y a quién se fue.',
+    'Toca un día del calendario para ver lo que se hizo.',
+    '<b>Deshacer</b> está en el detalle de cada acción.',
   ]) + `<section class="tarjeta buscar-lote"><h3>🔎 Buscar un lote</h3>
       <form id="fLote" class="fila-botones"><input id="qLote" inputmode="numeric" autocomplete="off" placeholder="N.º de lote (ej.: 0152012026)" aria-label="Número de lote">
         <button type="submit">Buscar</button></form><div id="resLote"></div></section>
@@ -3053,11 +3026,10 @@ function abrirGrupo(i, boton) {
 // ───────── Conteo de inventario ─────────
 
 PANTALLAS.conteo = async () => {
-  app.innerHTML = guia('conteo_v2', [
-    'Cuenta lo que hay <b>físicamente</b> en la bodega y escríbelo aquí, incluido lo ya armado para pedidos que aún no retiran.',
-    'Deja en blanco lo que no contaste (queda como está). Si lo contaste y no hay, escribe <b>0</b>.',
-    'Aprieta <b>Revisar</b>: la app te muestra qué va a cambiar. Al guardar, corrige solo la diferencia (se puede deshacer en el Historial).',
-    'Los tambores no van aquí: se registran en <b>Tambores</b> con los kilos que les quedan.',
+  app.innerHTML = guia('conteo_v3', [
+    'Cuenta lo que hay <b>físicamente</b> en la bodega, incluido lo armado para pedidos, y escríbelo.',
+    'Deja en blanco lo que no contaste. Si no hay, escribe <b>0</b>.',
+    'Toca <b>Revisar</b> y después guarda: solo corrige la diferencia.',
   ]) + `<section class="tarjeta"><table class="tabla" id="tablaConteo"><tr><td class="nota">Cargando…</td></tr></table>
     <label style="margin-top:12px">Nota<input id="notaConteo"></label></section>
   <div id="cambios"></div>
@@ -3214,12 +3186,11 @@ async function pintarAvisosCel() {
 // Configuración en secciones plegables (pedido de Berni, 03-12-2026): se abre solo la que se va a usar; la app recuerda cuáles quedaron abiertas
 const seccionCfg = (clave, titulo, cuerpo) => `<details class="tarjeta plegable cfg-sec" data-cfg="${clave}" ${leer('cfg_' + clave) === '1' ? 'open' : ''}><summary><h3>${titulo}</h3></summary>${cuerpo}</details>`;
 PANTALLAS.config = async () => {
-  app.innerHTML = guia('config_v3', [
-    'Toca el título de una sección para abrirla o cerrarla.',
-    '<b>Avisos en este celular</b>: activa las notificaciones de pedidos listos para retirar y elige de qué tipos de pedido.',
-    'Cambia el nombre de un producto o de un tambor y aprieta <b>Guardar</b> en esa fila. El nombre nuevo se ve en toda la app, también en el historial. Los códigos de barra no cambian.',
-    '<b>Lotes</b>: agrega a mano un lote que la app no conoce (por ejemplo, frascos envasados antes de usar la app). Los lotes de cada envasado se crean solos. Los lotes que ya se terminaron desaparecen de aquí, pero se siguen buscando en el <b>Historial</b>.',
-    '<b>Tambores</b>: los cerrados y abiertos, por año de cosecha. Los usados desaparecen de aquí; se siguen viendo en <b>Tambores</b>.',
+  app.innerHTML = guia('config_v4', [
+    'Toca el título de una sección para abrirla.',
+    '<b>Avisos en este celular</b>: activa las notificaciones de pedidos.',
+    'Para cambiar el nombre de un producto o un tambor, escríbelo y toca <b>Guardar</b> en esa fila.',
+    '<b>Lotes</b>: agrega a mano un lote que la app no conoce.',
   ]) + seccionCfg('avisos', '🔔 Avisos en este celular', '<div id="cfgAvisos"><p class="nota">Revisando…</p></div>')
   + seccionCfg('productos', 'Productos', '<div id="cfgProd" class="cfg"></div>')
   + seccionCfg('lotes', 'Lotes', `<p class="nota">Agregar un lote a mano: el número tal como está en la etiqueta, la miel y el día en que se envasó (vence 2 años después).</p>
@@ -3360,7 +3331,7 @@ PANTALLAS.ayuda = () => {
     <li>Más tarde: entra al <b>Historial</b> y toca <b>Deshacer</b> en ese registro.</li>
     <li>Un pedido mal cargado: ábrelo en <b>Pedidos</b> y toca <b>Editar pedido</b> (o <b>Anular</b>). Una factura con la cadena equivocada: <b>Corregir cadena</b>.</li>
     <li>Un tambor mal anotado: en <b>Tambores</b>, usa <b>Corregir</b> o <b>Anular</b>. Si lo abriste por error, <b>Deshacer apertura</b> en su fila; si lo marcaste como usado o terminado, <b>Reabrir</b>.</li>
-    <li>Los tambores están <b>cerrados</b> (sin usar, disponibles), <b>abiertos</b> (en uso) o <b>usados</b> (lo que les quedaba pasó al <b>pozo de restos</b> de su miel, uno solo para todos los tambores, de donde sale la miel líquida). Cuántos cerrados hay de cada miel se ve en Tambores, en Stock y en el menú.</li></ul></section>
+    <li>Los tambores están <b>cerrados</b> (sin usar, disponibles), <b>abiertos</b> (en uso) o <b>usados</b> (lo que les quedaba pasó a los <b>restos para calentar</b> de su miel, de donde sale la miel líquida). Cuántos cerrados hay de cada miel se ve en Tambores, en Stock y en el menú.</li></ul></section>
   <section class="tarjeta"><h3>Pedidos: cargar, armar y retirar</h3><ol>
     <li><b>Cargar</b>: un pedido de supermercado se carga con <b>Subir factura</b> (lee el XML); los de Mercado Libre, Creado en Chile, Berni o clientes, con <b>Nuevo pedido</b>. Cargar no arma nada: el pedido queda <b>pendiente</b> en <b>Pedidos</b>.</li>
     <li><b>Packs</b>: en Nuevo pedido, la sección <b>Packs</b> recibe los packs tal como se vendieron (por ejemplo, 2 × «1 Ulmo + 1 Bosque Nativo · 1 kg»); la app los suma en frascos junto con lo de <b>Productos</b>. La cajita Sabores de 300 g también está ahí. Al armar, el pedido dice qué packs juntar.</li>
@@ -3382,8 +3353,8 @@ PANTALLAS.ayuda = () => {
       <li>Un lote que la app no conoce (por ejemplo, frascos de antes) se agrega en <b>Configuración</b> → Lotes, y después se le cargan sus frascos con <b>Corregir stock</b>.</li>
       <li>Si un cliente pregunta por la fecha de envasado o de vencimiento, búscalo en el <b>Historial</b> con el número de la etiqueta. Vence 2 años después del envasado.</li>
       <li>En el <b>Historial</b>, <b>¿A quién se fue?</b> dice exactamente a qué pedidos y retiros salieron los frascos de un lote, lo armado por retirar y lo que queda en la bodega.</li>
-      <li>Si le echas miel de un tambor a otro, toca <b>Eché miel de otro tambor</b> (en Envasar o en Tambores). El lote sigue siendo el del tambor que se está envasando; los kilos son aproximados y la diferencia se ve en lo que el otro tambor deja al pozo de restos. Para raspados de tambores que no están en la app, elige <b>Tambor sin identificar</b>.</li>
-      <li>Si son raspados de tambores ya usados (o que no están en la app), en «Tambor del que sacaste la miel» elige <b>Miel sin identificar</b>: solo se suman los kilos al tambor que estás envasando.</li></ul></section>
+      <li>Si le echas miel de un tambor a otro, toca <b>Eché miel de otro tambor</b> (en Envasar o en Tambores). El lote sigue siendo el del tambor que se está envasando; los kilos son aproximados y la diferencia se ve en lo que el otro tambor deja a los restos para calentar. Si el tambor ya está en Usados, elige <b>De los restos para calentar</b>: los kilos salen de ahí y no se cuentan dos veces.</li>
+      <li><b>Miel que nunca estuvo en la app</b> es solo para miel que no se registró en ningún tambor: se suma al tambor que estás envasando sin descontarse de ningún lado.</li></ul></section>
   <section class="tarjeta"><h3>Sacar frascos de una caja armada</h3>
     <p>Para un encargo o un pack regalo con frascos de cajas ya armadas: en <b>Encajar</b>, elige <b>Desarmar caja</b>, pistolea la caja y toca Guardar. Sus frascos pasan a sueltos y después los registras donde vayan (pedido, retiro manual o pack).</p>
     <p>En <b>Retiro manual</b>, si alguien se lleva solo algunos frascos de una caja, pistolea la caja y toca <b>Solo algunos frascos</b> en su línea.</p>
