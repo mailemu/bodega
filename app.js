@@ -26,6 +26,8 @@ const TITULOS = { inicio: 'Bodega', envasar: 'Envasar', encajar: 'Encajar', pack
   factura: 'Subir factura', pedido: 'Nuevo pedido', stock: 'Stock', tambores: 'Tambores', historial: 'Historial', conteo: 'Conteo de inventario',
   codigo: 'Registrar código', ayuda: 'Ayuda', config: 'Configuración', retiro: 'Retiro manual' };
 
+// Sin tope práctico de cantidad (pedido de Berni, 04-12-2026: la Pipa envasa más de 500 de una vez). 6 dígitos o más es un código de barras.
+const MAX_CANT = 99999;
 const E = {
   usuaria: null, nombre: '', nombres: new Map(), productos: new Map(), codigos: new Map(), tambores: [],
   log: [], logId: 0, pantalla: null, ctx: {}, volverA: null, factura: null, avisosVistos: new Set(), ultimoEncajable: null,
@@ -598,7 +600,7 @@ function cantidadConPausa(i, fijar) {
   let t = null;
   i.oninput = () => {
     clearTimeout(t);
-    t = setTimeout(() => { const v = i.value.trim(); const n = parseInt(v, 10); if (/^\d{1,3}$/.test(v) && n >= 1 && n <= 500) fijar(n); }, 350);
+    t = setTimeout(() => { const v = i.value.trim(); const n = parseInt(v, 10); if (/^\d{1,5}$/.test(v) && n >= 1 && n <= MAX_CANT) fijar(n); }, 350);
   };
   return () => clearTimeout(t);
 }
@@ -898,7 +900,7 @@ function pintarBorrador() {
     };
   });
   ul.querySelectorAll('[data-menos]').forEach((x) => { x.onclick = () => { const l = linea(x.dataset.menos); if (l.n > 1) l.n -= 1; pintarBorrador(); enfocarScan(); }; });
-  ul.querySelectorAll('[data-mas]').forEach((x) => { x.onclick = () => { const l = linea(x.dataset.mas); if (l.n < 500) l.n += 1; pintarBorrador(); enfocarScan(); }; });
+  ul.querySelectorAll('[data-mas]').forEach((x) => { x.onclick = () => { const l = linea(x.dataset.mas); if (l.n < MAX_CANT) l.n += 1; pintarBorrador(); enfocarScan(); }; });
   ul.querySelectorAll('[data-quitar-b]').forEach((x) => { x.onclick = () => quitarDelBorrador(Number(x.dataset.quitarB)); });
   const g = $('#btnGuardar'); if (g) g.onclick = () => encolar(guardarBorrador);
   if (op.conPanel) pintarPanelCantidad();
@@ -947,7 +949,7 @@ function pintarPanelCantidad() {
         <button type="button" class="sec paso" id="cMas" aria-label="Uno más">+</button>
         <button type="button" id="okPend">Listo</button><button type="button" class="cruz" id="noPend" aria-label="Quitar">×</button></div></div></div>`;
   const i = $('#cantPend');
-  const fijar = (n) => { if (Number.isInteger(n) && n >= 1 && n <= 500) { l.n = n; i.value = n; const v = $(`#borr [data-mas="${l.id}"]`); if (v) v.previousElementSibling.textContent = n; } };
+  const fijar = (n) => { if (Number.isInteger(n) && n >= 1 && n <= MAX_CANT) { l.n = n; i.value = n; const v = $(`#borr [data-mas="${l.id}"]`); if (v) v.previousElementSibling.textContent = n; } };
   $('#cMenos').onclick = () => fijar(l.n - 1);
   $('#cMas').onclick = () => fijar(l.n + 1);
   const pararPausa = cantidadConPausa(i, fijar);
@@ -955,18 +957,18 @@ function pintarPanelCantidad() {
     if (ev.key !== 'Enter') return;
     ev.preventDefault(); const v = i.value.trim();
     if (v.length >= 6) { pararPausa(); i.value = l.n; encolar(() => leerEnvasar(v)); return; } // la pistola escribió aquí: es otro producto
-    const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 500) { aviso('Escribe una cantidad entre 1 y 500.', 'error'); return; }
+    const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > MAX_CANT) { aviso('Escribe una cantidad de 1 o más.', 'error'); return; }
     fijar(n); E.ctx.activa = null; pintarBorrador(); enfocarScan();
   };
-  $('#okPend').onclick = () => { const n = parseInt(i.value, 10); if (n >= 1 && n <= 500) fijar(n); E.ctx.activa = null; pintarBorrador(); enfocarScan(); };
+  $('#okPend').onclick = () => { const n = parseInt(i.value, 10); if (n >= 1 && n <= MAX_CANT) fijar(n); E.ctx.activa = null; pintarBorrador(); enfocarScan(); };
   $('#noPend').onclick = () => quitarDelBorrador(l.id);
 }
 
 // Envasar: el frasco entra con cantidad 1; las cajas suman una por lectura. En el computador, un número + Enter en el recuadro cambia la cantidad.
 async function leerEnvasar(cod) {
   const activa = (E.ctx.borrador || []).find((x) => x.id === E.ctx.activa);
-  if (activa && /^\d{1,3}$/.test(cod)) {
-    const n = Number(cod); if (n < 1 || n > 500) throw new Error('Escribe una cantidad entre 1 y 500.');
+  if (activa && /^\d{1,5}$/.test(cod)) {
+    const n = Number(cod); if (n < 1 || n > MAX_CANT) throw new Error('Escribe una cantidad de 1 o más.');
     activa.n = n; E.ctx.activa = null; pintarBorrador(); return;
   }
   const { p, tipo } = buscarCodigo(cod);
@@ -1225,8 +1227,8 @@ PANTALLAS.preparar = async ({ id }) => {
 // Igual que en Envasar: el frasco queda esperando su cantidad (− +, Listo) y se graba al tocar Listo o al pistolear otro.
 // Las cajas se graban al tiro, una por lectura. En el computador, un número + Enter en el recuadro fija la cantidad.
 async function leerPreparar(id, cod) {
-  if (E.ctx.pend && /^\d{1,3}$/.test(cod)) {
-    const n = Number(cod); if (n < 1 || n > 500) throw new Error('Escribe una cantidad entre 1 y 500.');
+  if (E.ctx.pend && /^\d{1,5}$/.test(cod)) {
+    const n = Number(cod); if (n < 1 || n > MAX_CANT) throw new Error('Escribe una cantidad de 1 o más.');
     E.ctx.pend.n = n; await grabarPend(id); return;
   }
   const { p, tipo } = buscarCodigo(cod);
@@ -1241,7 +1243,7 @@ async function sumarAlPedido(id, p, unidad) {
     throw new Error(`Pistoleaste una caja de ${p.nombre}, pero este pedido lleva frascos sueltos. Si vas a sacar frascos de esa caja, toca «Desarmar una caja» y después pistolea los frascos.`);
   }
   if (unidad === 'unidad' && tieneLinea) {
-    if (pend && pend.p.id === p.id) { pend.n = Math.min(500, pend.n + 1); pitido(true); pintarPend(id); return; }
+    if (pend && pend.p.id === p.id) { pend.n = Math.min(MAX_CANT, pend.n + 1); pitido(true); pintarPend(id); return; }
     await grabarPend(id);
     E.ctx.pend = { p, unidad, n: 1 }; pitido(true); pintarPend(id); return;
   }
@@ -1299,7 +1301,7 @@ function pintarPend(id) {
         <button type="button" id="okPedPend">Listo</button><button type="button" class="cruz" id="noPedPend" aria-label="Quitar">×</button></div></div></div>`;
   activarLotesLinea(c);
   const i = $('#cantPedPend');
-  const fijar = (n) => { if (Number.isInteger(n) && n >= 1 && n <= 500) { l.n = n; i.value = n; } };
+  const fijar = (n) => { if (Number.isInteger(n) && n >= 1 && n <= MAX_CANT) { l.n = n; i.value = n; } };
   $('#pMenos').onclick = () => fijar(l.n - 1);
   $('#pMas').onclick = () => fijar(l.n + 1);
   const pararPausa = cantidadConPausa(i, fijar);
@@ -1307,10 +1309,10 @@ function pintarPend(id) {
     if (ev.key !== 'Enter') return;
     ev.preventDefault(); const v = i.value.trim();
     if (v.length >= 6) { pararPausa(); i.value = l.n; encolar(() => leerPreparar(id, v)); return; } // la pistola escribió aquí: es otro producto
-    const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 500) { aviso('Escribe una cantidad entre 1 y 500.', 'error'); return; }
+    const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > MAX_CANT) { aviso('Escribe una cantidad de 1 o más.', 'error'); return; }
     fijar(n); encolar(() => grabarPend(id)); enfocarScan();
   };
-  $('#okPedPend').onclick = () => { const n = parseInt(i.value, 10); if (n >= 1 && n <= 500) fijar(n); encolar(() => grabarPend(id)); enfocarScan(); };
+  $('#okPedPend').onclick = () => { const n = parseInt(i.value, 10); if (n >= 1 && n <= MAX_CANT) fijar(n); encolar(() => grabarPend(id)); enfocarScan(); };
   $('#noPedPend').onclick = () => { E.ctx.pend = null; pintarPend(id); enfocarScan(); };
 }
 
