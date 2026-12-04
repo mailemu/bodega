@@ -1155,10 +1155,9 @@ PANTALLAS.pedidos = async () => {
     '<b>Retirado</b>, con el pedido completo, lo descuenta del stock. Lo que sale sin pedido va por <b>Retiro manual</b>.',
   ]) + `<div class="fila-botones"><button class="sec" data-ir="pedido">+ Nuevo pedido</button><button class="sec" data-ir="factura">+ Subir factura</button></div>
   <div id="lista"><p class="nota">Cargando…</p></div>`;
-  const [data, archs] = await Promise.all([
-    consulta(sb.from('v_pedidos').select('*').eq('estado', 'por_retirar').order('creado_en')),
-    consulta(sb.from('pedido_archivos').select('pedido_id').is('quitado_en', null)).catch(() => []),
-  ]);
+  const data = await consulta(sb.from('v_pedidos').select('*').eq('estado', 'por_retirar').order('creado_en'));
+  // Solo los archivos de los pedidos por retirar (la lista completa crece sin fin y la base corta en 1000 filas)
+  const archs = data.length ? await consulta(sb.from('pedido_archivos').select('pedido_id').is('quitado_en', null).in('pedido_id', data.map((p) => p.id))).catch(() => []) : [];
   const l = $('#lista'); if (!l) return;
   const nArch = (id) => archs.filter((a) => a.pedido_id === id).length;
   const ficha = (p) => {
@@ -1277,7 +1276,10 @@ async function desarmarEnPedido() {
 async function grabarPend(id) {
   const pend = E.ctx.pend; if (!pend) return;
   E.ctx.pend = null; pintarPend(id);
-  await preparar(id, pend.p, pend.unidad, false, pend.n);
+  try { await preparar(id, pend.p, pend.unidad, false, pend.n); } catch (e) {
+    if (!E.ctx.pend) { E.ctx.pend = pend; pintarPend(id); } // no se pierde la cantidad escrita: se corrige y se vuelve a grabar
+    throw e;
+  }
 }
 function pintarPend(id) {
   const c = $('#pend'); if (!c) return;
@@ -1862,7 +1864,9 @@ async function mostrarInbound(archivo, r) {
       ${it.motivo ? `✗ ${esc(it.motivo)} Agrégalo a mano.` : !it.unidades ? '✗ No encontré la cantidad. Agrégalo a mano.' : `→ ${esc(nombre(it))}${it.porCodigo ? '' : ' <span class="chico">(por el título)</span>'}`}</li>`).join('')}</ul>
     ${buenos.length ? '<div class="fila-botones"><button type="button" id="npAgregar">Agregar al pedido</button></div>' : ''}`;
   const b = $('#npAgregar');
-  if (b) b.onclick = () => {
+  if (b) b.onclick = async () => {
+    if (v.envio && $('#npNota').value.includes(`Envío Full #${v.envio}`)
+      && !(await confirmar(`El envío #${v.envio} ya se agregó a este pedido. Si lo agregas otra vez, las cantidades se suman dos veces.`, { titulo: '¿Agregarlo de nuevo?', aceptar: 'Sí, sumarlo otra vez' }))) return;
     buenos.forEach((it) => {
       if (it.pack) { sumarCampo(`[data-pack="${it.pack}"]`, it.unidades); $('#secPacks').open = true; }
       else sumarCampo(`[data-np="${it.producto}"][data-unidad="unidad"]`, it.unidades);
@@ -1879,7 +1883,16 @@ async function mostrarExcelCech(archivo, r) {
   r.innerHTML = `<h4>Reparto por tienda</h4>${htmlReparto(v.reparto)}
     ${v.malos.length ? `<ul class="ml-items">${v.malos.map(([n, m]) => `<li class="mal">${esc(n)}<br>✗ ${esc(m)} Agrégalo a mano.</li>`).join('')}</ul>` : ''}
     <div class="fila-botones"><button type="button" id="npAgregar">Agregar al pedido</button></div>`;
-  $('#npAgregar').onclick = () => {
+  $('#npAgregar').onclick = async () => {
+    const previo = E.ctx.np.reparto || [];
+    if (previo.length) {
+      if (!(await confirmar('Este pedido ya tiene cargado un Excel de Creado en Chile. Lo de ese Excel se reemplaza por lo de este (no se suma dos veces).', { titulo: '¿Reemplazar el Excel anterior?', aceptar: 'Sí, reemplazar' }))) return;
+      const restar = (sel, n) => { const i = app.querySelector(sel); if (i) i.value = Math.max(0, (parseInt(i.value, 10) || 0) - n); };
+      previo.forEach((t) => t.lineas.forEach((l) => {
+        if (l.producto === 'pack') restar('[data-pack="cajita"]', l.cantidad);
+        else restar(`[data-np="${l.producto}"][data-unidad="unidad"]`, l.cantidad);
+      }));
+    }
     v.reparto.forEach((t) => t.lineas.forEach((l) => {
       if (l.producto === 'pack') { sumarCampo('[data-pack="cajita"]', l.cantidad); $('#secPacks').open = true; }
       else sumarCampo(`[data-np="${l.producto}"][data-unidad="unidad"]`, l.cantidad);
@@ -1941,16 +1954,23 @@ const repartoDe = (np) => (np.destino === 'creado_en_chile' ? np.reparto || [] :
 async function crearPedido() {
   const np = E.ctx.np; const ls = lineasPedido(); if (!ls.length || !np.destino) return;
   $('#npCrear').disabled = true;
+  let r;
   try {
-    const r = await rpc('crear_pedido', { p_destino: np.destino, p_lineas: ls, p_cliente: np.destino === 'cliente' ? (np.cliente || '').trim() : null,
+    r = await rpc('crear_pedido', { p_destino: np.destino, p_lineas: ls, p_cliente: np.destino === 'cliente' ? (np.cliente || '').trim() : null,
       p_cadena: np.destino === 'supermercado' ? np.cadena : null, p_cd: np.destino === 'supermercado' && np.cadena === 'lider' ? np.cd : null,
       p_nota: $('#npNota').value.trim() || null });
+  } catch (e) { $('#npCrear').disabled = false; throw e; }
+  // El pedido ya existe: si algo de lo que sigue falla, no se vuelve a ofrecer "Crear" (quedaría duplicado)
+  E.sinGuardar = null;
+  try {
     const pk = packsPedido(); if (pk.length) await rpc('pedido_packs', { p_pedido: r.pedido.id, p_packs: pk });
     const rp = repartoDe(np); if (rp.length) await rpc('pedido_reparto', { p_pedido: r.pedido.id, p_reparto: rp });
     pitido(true); aviso(`${r.pedido.etiqueta} creado: ${resumenCant(r.pedido.cajas, r.pedido.unidades)}`, 'ok');
     await subirArchivosDe(r.pedido.id);
-    E.sinGuardar = null; ir('preparar', { id: r.pedido.id }, { reemplazar: true });
-  } catch (e) { $('#npCrear').disabled = false; throw e; }
+  } catch (e) {
+    pitido(false); aviso(`${r.pedido.etiqueta} quedó creado, pero faltó guardar los packs, el reparto por tienda o un archivo (${mensaje(e)}). Ábrelo con Editar y complétalo; no lo vuelvas a crear.`, 'error');
+  }
+  ir('preparar', { id: r.pedido.id }, { reemplazar: true });
 }
 async function guardarEdicionPedido() {
   const np = E.ctx.np; const ls = lineasPedido(); if (!ls.length || !np.destino) return;
@@ -2033,6 +2053,10 @@ PANTALLAS.factura = () => {
 function pintarFactura() {
   const f = E.factura; const caja = $('#fac'); if (!f || !caja) return;
   const suma = f.lineas.reduce((a, l) => a + l.cantidad, 0);
+  const tipoDe = (l) => (E.codigos.get(l.codigo) || {}).tipo;
+  const sumaCajas = f.lineas.filter((l) => tipoDe(l) === 'caja').reduce((a, l) => a + l.cantidad, 0);
+  const sumaUds = f.lineas.filter((l) => tipoDe(l) === 'unidad').reduce((a, l) => a + l.cantidad, 0);
+  const noCuadra = f.cajas_control != null && Number(f.cajas_control) !== suma;
   const desconocidas = f.lineas.filter((l) => !E.codigos.get(l.codigo));
   const sug = RUT_CADENA[f.rut_receptor];
   const listo = !desconocidas.length && f.cadena && (f.cadena !== 'lider' || f.cd);
@@ -2050,7 +2074,8 @@ function pintarFactura() {
         return `<tr><td>${esc(E.productos.get(c.producto_id).nombre)}</td><td class="num">${plural(l.cantidad, c.tipo === 'caja' ? 'caja' : 'unidad', c.tipo === 'caja' ? 'cajas' : 'unidades')}</td></tr>`;
       }).join('')}
     </table>
-    <p><b>Total: ${plural(suma, 'caja', 'cajas')}</b></p>
+    <p><b>Total: ${sumaCajas || sumaUds ? resumenCant(sumaCajas, sumaUds) : plural(suma, 'caja', 'cajas')}</b></p>
+    ${noCuadra ? `<p class="error">Ojo: la factura dice que suma ${num(f.cajas_control)} y las líneas suman ${num(suma)}. Revisa la factura antes de cargarla.</p>` : ''}
   </section>
   <section class="tarjeta">
     <h3>Cadena (obligatoria)</h3>
@@ -2189,11 +2214,13 @@ PANTALLAS.stock = async () => {
   $('#refrescar').onclick = () => ir('stock', {}, { historial: false });
   $('#btnCorregirStock').onclick = () => encolar(() => corregirStock(null, E.ctx.stock || []));
   $('#btnDevolucion').onclick = () => ingresarDevolucion().catch((e) => { pitido(false); aviso(mensaje(e), 'error'); });
+  // Líneas solo de los pedidos por retirar (la lista completa crece sin fin y la base corta en 1000 filas)
+  const pedsP = consulta(sb.from('v_pedidos').select('*').eq('estado', 'por_retirar').order('creado_en'));
   const [s0, t, peds, lineas, restos] = await Promise.all([
     consulta(sb.from('v_stock').select('*').eq('activo', true)),
     cargarTambores().then(() => [...E.tambores, ...E.cerrados]),
-    consulta(sb.from('v_pedidos').select('*').eq('estado', 'por_retirar').order('creado_en')),
-    consulta(sb.from('v_pedido_lineas').select('*').order('orden')),
+    pedsP,
+    pedsP.then((ps) => (ps.length ? consulta(sb.from('v_pedido_lineas').select('*').in('pedido_id', ps.map((p) => p.id)).order('orden')) : [])),
     consulta(sb.from('v_restos').select('*')).catch(() => []),
     cargarLotesSilencio(),
   ]);
@@ -2469,6 +2496,8 @@ async function corregirStock(id, s) {
   if (!(sueltas >= 0) || (x.caja_controlada && !(cajas >= 0))) throw new Error('Escribe cantidades de 0 o más.');
   if (sueltas === x.sueltas && (!x.caja_controlada || cajas === x.cajas)) { aviso('No cambió nada: la cantidad es la misma que tiene la app.'); return; }
   const nota = `Corrección de stock${r.valor.nota ? `: ${r.valor.nota}` : ''}`;
+  if (x.id === 'pack' && sueltas > x.sueltas && !(await confirmar(`Subir los packs de ${x.sueltas} a ${sueltas} descuenta ${sueltas - x.sueltas} frascos de Ulmo, Bosque Nativo y Quillay 300 g, porque la app entiende que los armaste ahora.\nSi esos packs ya estaban armados y no se habían registrado, usa el Conteo de inventario y cuenta también los frascos de 300 g.`,
+    { titulo: '¿Armaste estos packs ahora?', aceptar: 'Sí, los armé ahora' }))) return;
   const res = await rpc('op_conteo', { p_items: [{ producto: x.id, sueltas, cajas: x.caja_controlada ? cajas : null }], p_nota: nota });
   pitido(true);
   aviso(`${x.nombre}: queda en ${textoStock(x, sueltas, cajas)}.`, 'ok', { texto: 'Deshacer', fn: () => encolar(async () => {
@@ -2669,12 +2698,12 @@ async function registrarTambores(f, v, tbody) {
   const choca = filas.filter((x) => existentes.has(clave(x)));
   if (choca.length) throw new Error(`Ya hay ${choca.length === 1 ? 'un tambor' : 'tambores'} de ${VARIEDADES[v]} con el n.º ${choca.map((x) => `${x.numero} (cosecha ${x.anio})`).join(', ')}.`);
   const abrir = filas.length === 1 && f.abrir.checked;
-  if (abrir) await terminarOtrosAbiertos(E.tambores.filter((t) => t.variedad === v), v);
+  const otrosAbiertos = abrir ? E.tambores.filter((t) => t.variedad === v) : [];
   // Todos a la vez: una sola espera en vez de una por tambor
   const res = await Promise.allSettled(filas.map((x) => rpc('tambor_alta', { p_variedad: v, p_kg: x.kg, p_identificacion: x.nombre || null, p_abrir: abrir,
     p_numero: x.numero, p_cosecha_mes: x.mes, p_cosecha_anio: x.anio })));
   const ok = res.filter((r) => r.status === 'fulfilled'); const mal = res.map((r, k) => ({ r, x: filas[k] })).filter((o) => o.r.status === 'rejected');
-  if (abrir && ok.length) guardar('tambor_' + v, ok[0].value.tambor.id);
+  if (abrir && ok.length) { guardar('tambor_' + v, ok[0].value.tambor.id); await terminarOtrosAbiertos(otrosAbiertos, v); }
   pitido(!mal.length);
   if (ok.length) aviso(ok.length > 1 ? `${ok.length} tambores de ${VARIEDADES[v]} registrados, cerrados.`
     : `Tambor ${nombreTambor(ok[0].value.tambor)} de ${VARIEDADES[v]} registrado${abrir ? ' y abierto' : ', cerrado'}.`, 'ok');
@@ -2694,8 +2723,10 @@ async function accionTambor(accion, id, lista) {
   let texto = 'Listo.'; let deshacer = null; // abrir, marcar como usado y terminar se pueden deshacer al tiro desde el aviso
   const conDeshacer = (fn, txt) => ({ texto: 'Deshacer', fn: () => encolar(async () => { await rpc(fn, { p_id: id }); pitido(true); aviso(txt, 'ok'); await pintarTambores(); }) });
   if (accion === 'abrir') {
-    await terminarOtrosAbiertos(lista.filter((x) => x.variedad === t.variedad && x.estado === 'abierto'), t.variedad);
+    // Primero se abre el nuevo; los otros se marcan como usados solo si eso funcionó
+    const otros = lista.filter((x) => x.variedad === t.variedad && x.estado === 'abierto' && x.id !== id);
     await rpc('tambor_abrir', { p_id: id }); guardar('tambor_' + t.variedad, id);
+    await terminarOtrosAbiertos(otros, t.variedad);
     texto = `Tambor ${nombre} abierto.`; deshacer = conDeshacer('tambor_desabrir', `Apertura deshecha: ${nombre} vuelve a Cerrados.`);
   } else if (accion === 'desabrir') {
     if (!(await confirmar('Vuelve a Cerrados (sin usar), como antes de abrirlo.', { titulo: `¿Deshacer la apertura del tambor ${nombre}?`, aceptar: 'Sí, deshacer' }))) return;
@@ -3040,7 +3071,7 @@ PANTALLAS.conteo = async () => {
   ]);
   const t = $('#tablaConteo'); if (!t) return;
   E.ctx.stock = s;
-  $('#notaConteo').value = ops.count ? `Conteo ${new Date().toLocaleDateString('es-CL')}` : 'Conteo inicial';
+  $('#notaConteo').value = ops.count !== 0 ? `Conteo ${new Date().toLocaleDateString('es-CL')}` : 'Conteo inicial';
   t.innerHTML = '<tr><th>Producto</th><th class="num">Cajas</th><th class="num">Sueltas / unidades</th></tr>' + s.map((x) => `<tr>
       <td><b>${esc(x.nombre)}</b><br><span class="chico">La app tiene: ${textoStock(x, x.sueltas, x.cajas)}</span></td>
       <td class="num">${x.caja_controlada ? `<input type="number" min="0" inputmode="numeric" data-conteo="${x.id}" data-campo="cajas" placeholder="cajas" aria-label="Cajas de ${esc(x.nombre)}">` : '<span class="chico">—</span>'}</td>
