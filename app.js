@@ -381,7 +381,8 @@ function loteSugerido(p, unidad, minimo = 1) {
 // unidad: lo que se va a sacar. Si de eso no hay en ningún lote, muestra los lotes de la otra unidad (se encaja o desarma al momento).
 function opcionesLote(p, unidad, elegido, minimo = 1, otraUnidad = true) {
   let u = unidad; let ls = lotesDisponibles(p, u);
-  if (!ls.length && p.caja_controlada && otraUnidad) { u = unidad === 'caja' ? 'unidad' : 'caja'; ls = lotesDisponibles(p, u); }
+  // Sin cajas: la caja se arma al momento con sueltos, así que se sugiere un lote que alcance para una caja entera
+  if (!ls.length && p.caja_controlada && otraUnidad) { u = unidad === 'caja' ? 'unidad' : 'caja'; ls = lotesDisponibles(p, u); if (u === 'unidad') minimo = Math.max(minimo, p.uds_por_caja || 1); }
   if (!ls.length) return { html: '<option value="">Sin stock por lote</option>', valor: '' };
   const valores = ls.map(valorLote);
   const valor = valores.includes(elegido) ? elegido : (ls.find((l) => l.n >= minimo) ? valorLote(ls.find((l) => l.n >= minimo)) : valores[0]);
@@ -566,7 +567,8 @@ document.addEventListener('click', (ev) => {
     if (!(await confirmar(l.texto, { titulo: '¿Deshacer esto?', aceptar: 'Sí, deshacer' }))) return;
     await rpc('op_anular', { p_operacion: l.op, p_motivo: `Deshecho al momento por ${E.nombre}` });
     const otras = l.otras.length || !(l.op < 0) ? l.otras : mapaIds()['des' + l.op] || []; // guardado sin señal y ya subido
-    for (const o of otras) await rpc('op_anular', { p_operacion: o, p_motivo: `Deshecho al momento por ${E.nombre}` });
+    // La base ya deshace junto lo de la misma acción en un pedido: si alguna ya quedó deshecha, se sigue
+    for (const o of otras) await rpc('op_anular', { p_operacion: o, p_motivo: `Deshecho al momento por ${E.nombre}` }).catch((e) => { if (e.codigo !== 'YA_ANULADA') throw e; });
     l.deshecho = true; pintarLog(); pitido(true); aviso('Listo, se deshizo.', 'ok');
     setTimeout(() => { E.log = E.log.filter((x) => x !== l); pintarLog(); }, 4000); // lo deshecho se ve un momento y se va
     if (l.alDeshacer) await l.alDeshacer();
