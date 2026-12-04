@@ -134,10 +134,10 @@ function mensaje(e) {
 // Envasar, Encajar, Tambores, Conteo y Retiro manual se guardan en una cola en el aparato y se suben solos al volver la señal.
 // Lo demás (pedidos, facturas, armar pedidos) necesita internet.
 const SIN_RED_OK = new Set(['op_envasar', 'op_encajar', 'op_armar_pack', 'tambor_alta', 'tambor_abrir', 'tambor_cerrar', 'tambor_reabrir',
-  'tambor_corregir', 'tambor_anular', 'op_conteo', 'op_retiro_manual', 'op_anular', 'op_desarmar', 'op_mezcla', 'tambor_terminar', 'op_envasar_liquida', 'op_devolucion', 'op_ajuste_lotes']);
+  'tambor_corregir', 'tambor_anular', 'op_conteo', 'op_retiro_manual', 'op_anular', 'op_desarmar', 'op_mezcla', 'tambor_terminar', 'op_envasar_liquida', 'op_devolucion', 'op_ajuste_lotes', 'tambor_desabrir']);
 const TEXTO_FN = { op_envasar: 'envasado', op_encajar: 'encajado', op_armar_pack: 'pack armado', tambor_alta: 'tambor registrado', tambor_abrir: 'tambor abierto',
   tambor_cerrar: 'tambor marcado como usado', tambor_terminar: 'tambor terminado', op_envasar_liquida: 'miel líquida envasada', tambor_reabrir: 'tambor reabierto', tambor_corregir: 'tambor corregido', tambor_anular: 'tambor anulado',
-  op_conteo: 'conteo', op_retiro_manual: 'retiro manual', op_anular: 'deshacer', op_desarmar: 'caja desarmada', op_mezcla: 'mezcla de tambores', op_devolucion: 'devolución', op_ajuste_lotes: 'corrección por lote' };
+  op_conteo: 'conteo', op_retiro_manual: 'retiro manual', op_anular: 'deshacer', op_desarmar: 'caja desarmada', op_mezcla: 'mezcla de tambores', op_devolucion: 'devolución', op_ajuste_lotes: 'corrección por lote', tambor_desabrir: 'apertura de tambor deshecha' };
 const esDeRed = (e) => /failed to fetch|networkerror|load failed|network request|fetch failed|err_internet/i.test((e && e.message) || String(e));
 const leerJSON = (k, def) => { try { const v = leer(k); return v ? JSON.parse(v) : def; } catch { return def; } };
 const Cola = {
@@ -208,6 +208,7 @@ function tamboresConCola(lista) {
     const a = it.args; const t = de(a.p_tambor ?? a.p_id);
     if (it.fn === 'tambor_alta') ts.push(tamborNuevoLocal(it));
     else if (it.fn === 'tambor_abrir' && t) Object.assign(t, { estado: 'abierto', abierto_en: it.fecha, local: true });
+    else if (it.fn === 'tambor_desabrir' && t) Object.assign(t, { estado: 'sin_abrir', abierto_en: null, local: true });
     else if ((it.fn === 'tambor_cerrar' || it.fn === 'tambor_terminar') && t) {
       if (!t.cerrado_en) Object.assign(t, { cerrado_en: it.fecha, kg_restos: Number(t.kg_restos || 0) + Math.max(0, Number(t.kg_restantes)), kg_restantes: Math.min(0, Number(t.kg_restantes)), merma_kg: 0 });
       Object.assign(t, { estado: it.fn === 'tambor_terminar' ? 'terminado' : 'cerrado', local: true });
@@ -2514,12 +2515,12 @@ function htmlResumenTambores(t) {
 // En la base: sin_abrir = cerrado, abierto = abierto, cerrado = usado.
 
 PANTALLAS.tambores = async () => {
-  app.innerHTML = guia('tambores_v6', [
+  app.innerHTML = guia('tambores_v7', [
     'Arriba ves cuántos tambores <b>cerrados</b> (sin usar) hay de cada miel: son los disponibles en bodega.',
     '<b>Registrar tambores</b>: elige la miel y llena una fila por tambor: número, kilos, mes y año de cosecha (con eso la app arma el lote) y, si quieres, un nombre (por ejemplo, el proveedor).',
     'Con <b>+ Agregar fila</b> aparece otra fila con el número siguiente y la misma cosecha, kilos y nombre de la anterior: cambia solo lo distinto. Al final toca <b>Registrar</b> y se guardan todos. Quedan <b>cerrados</b> hasta que los abras.',
     'La numeración parte de nuevo en 1 cada año de cosecha: el tambor 3 de 2026 y el 3 de 2027 son distintos.',
-    '<b>Abrir</b>: cuando empiezas a envasar de él. Puede haber más de uno abierto por miel.',
+    '<b>Abrir</b>: cuando empiezas a envasar de él. Puede haber más de uno abierto por miel. ¿Lo abriste por error? Toca <b>Deshacer</b> en el aviso, o <b>Deshacer apertura</b> en su fila (mientras no tenga nada envasado): vuelve a Cerrados.',
     '<b>Marcar como usado</b>: cuando ya no envasas miel batida de él. Pasa a <b>Usados</b> y lo que le queda según la app se suma a los <b>restos</b> de esa miel, para miel líquida.',
     '<b>Terminar</b> (en <b>Usados</b>): cuando ya no vas a sacar nada más de él, ni para líquida (quedó vacío). Primero se marca como usado y después se termina.',
     'Los usados se ordenan por año: el año actual queda a la vista y los anteriores se abren al tocarlos.',
@@ -2606,12 +2607,14 @@ async function pintarTambores() {
   const usados = lista.filter((t) => t.estado === 'cerrado' || t.estado === 'terminado').sort((a, b) => new Date(b.cerrado_en) - new Date(a.cerrado_en) || b.id - a.id);
   const miel = (t) => `<span class="miel ${CLASE_VARIEDAD[t.variedad]}"><i class="punto"></i>${VARIEDADES[t.variedad]}</span>`;
   const btn = (t, a, txt, cls = 'sec') => `<button type="button" class="mini ${cls}" data-t="${t.id}" data-accion="${a}">${txt}</button>`;
+  // Abierto sin nada envasado ni mezclado: la apertura se puede deshacer (vuelve a Cerrados)
+  const sinUso = (t) => Number(t.kg_envasados) === 0 && Math.abs(Number(t.kg_mezcla || 0)) < 0.001 && t.id > 0;
   // Abiertos en tabla, igual que cerrados y usados; una barrita muestra lo que queda
   const filaAbierto = (t) => {
     const pct = Math.max(0, Math.min(100, (Number(t.kg_restantes) / Number(t.kg_iniciales)) * 100));
     return `<tr class="${CLASE_VARIEDAD[t.variedad]}"><td>${nombreCelda(t)}${t.local && (t.id > 0 || t.identificacion || t.numero) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}</td><td>${miel(t)}</td>
       <td class="num">${num(t.kg_restantes)} kg<span class="barrita"><i style="width:${pct}%"></i></span></td><td class="num">${num(t.kg_iniciales)} kg</td><td class="num">${num(t.kg_envasados)} kg</td>
-      <td class="acciones">${btn(t, 'usado', 'Marcar como usado', 'btn-miel')}${btn(t, 'corregir', 'Corregir')}${btn(t, 'anular', 'Anular', 'peligro')}</td></tr>`;
+      <td class="acciones">${sinUso(t) ? btn(t, 'desabrir', 'Deshacer apertura') : ''}${btn(t, 'usado', 'Marcar como usado', 'btn-miel')}${btn(t, 'corregir', 'Corregir')}${btn(t, 'anular', 'Anular', 'peligro')}</td></tr>`;
   };
   c.innerHTML = `<section class="tarjeta"><h3>🟢 Abiertos <span class="chico">(en uso: ${abiertos.length})</span></h3>
       ${abiertos.length ? '<p><button type="button" class="sec mini" id="btnMezclaT">🔀 Eché miel de otro tambor</button></p>' : ''}
@@ -2690,19 +2693,27 @@ async function registrarTambores(f, v, tbody) {
 async function accionTambor(accion, id, lista) {
   const t = lista.find((x) => x.id === id); if (!t) return;
   const nombre = `${VARIEDADES[t.variedad]} ${nombreTambor(t)}`;
+  let texto = 'Listo.'; let deshacer = null; // abrir, marcar como usado y terminar se pueden deshacer al tiro desde el aviso
+  const conDeshacer = (fn, txt) => ({ texto: 'Deshacer', fn: () => encolar(async () => { await rpc(fn, { p_id: id }); pitido(true); aviso(txt, 'ok'); await pintarTambores(); }) });
   if (accion === 'abrir') {
     await terminarOtrosAbiertos(lista.filter((x) => x.variedad === t.variedad && x.estado === 'abierto'), t.variedad);
     await rpc('tambor_abrir', { p_id: id }); guardar('tambor_' + t.variedad, id);
+    texto = `Tambor ${nombre} abierto.`; deshacer = conDeshacer('tambor_desabrir', `Apertura deshecha: ${nombre} vuelve a Cerrados.`);
+  } else if (accion === 'desabrir') {
+    if (!(await confirmar('Vuelve a Cerrados (sin usar), como antes de abrirlo.', { titulo: `¿Deshacer la apertura del tambor ${nombre}?`, aceptar: 'Sí, deshacer' }))) return;
+    await rpc('tambor_desabrir', { p_id: id }); texto = `${nombre} volvió a Cerrados.`;
   } else if (accion === 'usado') {
     const resto = Math.max(0, Number(t.kg_restantes));
     if (!(await confirmar(`Ya no se envasa miel batida de él: pasa a Usados.${resto ? `\nSegún la app le quedan ${num(resto)} kg: se suman a los restos de ${VARIEDADES[t.variedad]}, para miel líquida.` : ''}`,
       { titulo: `¿Marcar el tambor ${nombre} como usado?`, aceptar: 'Sí, marcar como usado' }))) return;
     await rpc('tambor_cerrar', { p_id: id });
+    texto = `Tambor ${nombre} marcado como usado.`; deshacer = conDeshacer('tambor_reabrir', `${nombre} vuelve a estar abierto.`);
   } else if (accion === 'terminar') {
     const resto = t.estado === 'abierto' ? Math.max(0, Number(t.kg_restantes)) : 0;
     if (!(await confirmar(`Úsalo cuando ya no vas a sacar nada más de él, ni para miel líquida.${resto ? `\nLos ${num(resto)} kg que le quedan según la app se suman a los restos de ${VARIEDADES[t.variedad]}.` : ''}`,
       { titulo: `¿Terminar el tambor ${nombre}?`, aceptar: 'Sí, terminar' }))) return;
     await rpc('tambor_terminar', { p_id: id });
+    texto = `Tambor ${nombre} terminado.`; if (t.estado === 'abierto') deshacer = conDeshacer('tambor_reabrir', `${nombre} vuelve a estar abierto.`);
   } else if (accion === 'reabrir') {
     if (!(await confirmar(`Vuelve a quedar abierto para envasar.${Number(t.kg_restos) > 0 ? ` Los ${num(t.kg_restos)} kg que pasaron a restos vuelven al tambor.` : ''}`, { titulo: `¿Reabrir el tambor ${nombre}?`, aceptar: 'Sí, reabrir' }))) return;
     await rpc('tambor_reabrir', { p_id: id });
@@ -2729,7 +2740,7 @@ async function accionTambor(accion, id, lista) {
     if (!(await confirmar('Úsalo si se registró por error (por ejemplo, dos veces). Deja de contar en la bodega.', { titulo: `¿Anular el tambor ${nombre}?`, aceptar: 'Sí, anular' }))) return;
     await rpc('tambor_anular', { p_id: id, p_motivo: `Anulado por ${E.nombre}` });
   }
-  pitido(true); aviso('Listo.', 'ok');
+  pitido(true); aviso(texto, 'ok', deshacer);
   await pintarTambores(); // ya recarga los tambores
 }
 
@@ -3325,7 +3336,7 @@ PANTALLAS.ayuda = () => {
     <li>Justo después: toca <b>Deshacer</b> en la línea.</li>
     <li>Más tarde: entra al <b>Historial</b> y toca <b>Deshacer</b> en ese registro.</li>
     <li>Un pedido mal cargado: ábrelo en <b>Pedidos</b> y toca <b>Editar pedido</b> (o <b>Anular</b>). Una factura con la cadena equivocada: <b>Corregir cadena</b>.</li>
-    <li>Un tambor mal anotado: en <b>Tambores</b>, usa <b>Corregir</b> o <b>Anular</b>.</li>
+    <li>Un tambor mal anotado: en <b>Tambores</b>, usa <b>Corregir</b> o <b>Anular</b>. Si lo abriste por error, <b>Deshacer apertura</b> en su fila; si lo marcaste como usado o terminado, <b>Reabrir</b>.</li>
     <li>Los tambores están <b>cerrados</b> (sin usar, disponibles), <b>abiertos</b> (en uso) o <b>usados</b> (terminados). Cuántos cerrados hay de cada miel se ve en Tambores, en Stock y en el menú.</li></ul></section>
   <section class="tarjeta"><h3>Pedidos: cargar, armar y retirar</h3><ol>
     <li><b>Cargar</b>: un pedido de supermercado se carga con <b>Subir factura</b> (lee el XML); los de Mercado Libre, Creado en Chile, Berni o clientes, con <b>Nuevo pedido</b>. Cargar no arma nada: el pedido queda <b>pendiente</b> en <b>Pedidos</b>.</li>
