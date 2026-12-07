@@ -495,3 +495,11 @@ details.plegable[open] > summary { margin-bottom: 10px; }
 .ficha-ir .ver { color: var(--petroleo); font-weight: 700; }
 .ficha.resaltada { outline: 3px solid var(--miel); outline-offset: 2px; }
 .traz-lista li.sutil { color: var(--suave); }
+/* Lote en automático: plegado, se abre con "cambiar" (07-12-2026) */
+.lote-plegado { margin-top: 4px; }
+.lote-plegado > summary { list-style: none; cursor: pointer; color: var(--suave); }
+.lote-plegado > summary::-webkit-details-marker { display: none; }
+.lote-plegado > summary .enlace { color: var(--petroleo); }
+.lote-plegado[open] > summary .enlace { display: none; }
+.log.borrador li.con-lote .lote-plegado { flex-basis: 100%; padding-left: 18px; }
+.falta-lote .sel-lote { border: 2px solid #b3261e; }

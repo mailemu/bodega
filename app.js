@@ -401,6 +401,14 @@ function opcionesTodosLotes(p, elegido) {
 }
 const codigoLote = (v) => (String(v).startsWith('#') ? ((E.lotes || []).find((l) => '#' + l.id === v) || {}).lote || 'elegido' : v);
 const textoLoteElegido = (v) => (!v ? '' : v === 'sin' ? 'sin lote' : `lote ${codigoLote(v)}`);
+// Lote en automático (el más antiguo; en la bodega se saca siempre lo de adelante): la cajita queda plegada y se abre
+// con "cambiar" solo si se saca a sabiendas de otro lote. Si ya se eligió otro, queda abierta a la vista. (Berni, 07-12-2026)
+function plegarLote(o, sugerido, select, extra = '') {
+  if (!o.valor) return '';
+  const otro = o.valor !== sugerido; const t = textoLoteElegido(o.valor);
+  return `<details class="lote-plegado"${otro ? ' open' : ''}><summary class="chico">${t[0].toUpperCase()}${t.slice(1)}${otro ? '' : ' (el más antiguo)'} · <span class="enlace">cambiar</span></summary>
+    <div class="lote-linea">${select}${extra}</div></details>`;
+}
 const pLote = (v) => (v ? v : null); // '' = automático
 // Palabra para las unidades sueltas de cada producto
 const unidadDe = (p) => (p.caja_controlada ? ['suelta', 'sueltas'] : p.id === 'pack' ? ['pack', 'packs'] : p.liquida ? ['frasco', 'frascos'] : !p.uds_por_caja ? ['balde', 'baldes'] : ['unidad', 'unidades']);
@@ -880,13 +888,21 @@ function pintarBorrador() {
   bar.innerHTML = b.length ? `<div class="guardar-bar"><span class="chico">${plural(b.length, 'línea sin guardar', 'líneas sin guardar')}</span>
     <button type="button" class="mini" id="btnGuardar">💾 Guardar</button></div>` : '';
   ul.innerHTML = b.map((l) => {
-    // Encajar y desarmar: cada línea dice de qué lote son las cajas (sugerido: el más antiguo); "+ otro lote" abre otra línea del mismo producto
+    // Encajar: la Pipa elige el lote de cada caja (una caja, un lote; Berni, 07-12-2026). Desarmar: el más antiguo, plegado.
+    // "+ otro lote" abre otra línea del mismo producto
     let lote = '';
     if ('lote' in l) {
-      const o = l.unidad === 'desarmar' ? opcionesLote(l.p, 'caja', l.lote, 1, false) : opcionesLote(l.p, 'unidad', l.lote, l.p.uds_por_caja, false);
-      l.lote = o.valor;
-      lote = `<div class="lote-linea"><span class="chico">Lote</span><select class="sel-lote" data-lote-b="${l.id}" aria-label="Lote de ${esc(l.p.nombre)}">${o.html}</select>
-        <button type="button" class="enlace chico" data-otro-lote="${l.id}">+ otro lote</button></div>`;
+      const otroBtn = `<button type="button" class="enlace chico" data-otro-lote="${l.id}">+ otro lote</button>`;
+      const sel = (html) => `<span class="chico">Lote</span><select class="sel-lote" data-lote-b="${l.id}" aria-label="Lote de ${esc(l.p.nombre)}">${html}</select>`;
+      if (l.unidad === 'desarmar') {
+        const o = opcionesLote(l.p, 'caja', l.lote, 1, false); l.lote = o.valor;
+        lote = plegarLote(o, opcionesLote(l.p, 'caja', undefined, 1, false).valor, sel(o.html), otroBtn);
+      } else {
+        const o = opcionesLote(l.p, 'unidad', l.lote || undefined, l.p.uds_por_caja, false);
+        if (l.lote) l.lote = o.valor;
+        const html = !o.valor ? o.html : l.lote ? o.html : `<option value="" selected>Elige el lote…</option>${o.html.replace(/" selected>/, '">')}`;
+        lote = `<div class="lote-linea ${o.valor && !l.lote ? 'falta-lote' : ''}">${sel(html)}${otroBtn}</div>`;
+      }
     }
     return `<li class="${CLASE_VARIEDAD[l.p.variedad] || ''} ${E.ctx.activa === l.id ? 'activa' : ''} ${lote ? 'con-lote' : ''}">
     <div class="txt"><i class="punto"></i>${esc(l.p.nombre)}</div>
@@ -894,12 +910,12 @@ function pintarBorrador() {
       <span class="chico">${nombreUnidad(l)}</span><button type="button" class="cruz" data-quitar-b="${l.id}" aria-label="Quitar">×</button></div>${lote}</li>`;
   }).join('');
   const linea = (id) => b.find((x) => x.id === Number(id));
-  ul.querySelectorAll('[data-lote-b]').forEach((s) => { s.onchange = () => { linea(s.dataset.loteB).lote = s.value; enfocarScan(); }; });
+  ul.querySelectorAll('[data-lote-b]').forEach((s) => { s.onchange = () => { linea(s.dataset.loteB).lote = s.value; s.closest('.lote-linea')?.classList.remove('falta-lote'); enfocarScan(); }; });
   ul.querySelectorAll('[data-otro-lote]').forEach((x) => {
     x.onclick = () => {
       const l = linea(x.dataset.otroLote); const usados = b.filter((y) => y.p.id === l.p.id && y.unidad === l.unidad).map((y) => y.lote);
       const ls = lotesDisponibles(l.p, l.unidad === 'desarmar' ? 'caja' : 'unidad').map(valorLote);
-      const nuevo = { id: ++E.logId, p: l.p, unidad: l.unidad, n: 1, lote: ls.find((v) => !usados.includes(v)) || ls[0] || '' };
+      const nuevo = { id: ++E.logId, p: l.p, unidad: l.unidad, n: 1, lote: l.unidad === 'caja' ? '' : ls.find((v) => !usados.includes(v)) || ls[0] || '' };
       b.splice(b.indexOf(l), 0, nuevo); pintarBorrador(); enfocarScan();
     };
   });
@@ -920,13 +936,15 @@ function agregarAlBorrador(p, unidad, { juntar = true, activar = false } = {}) {
   let l = juntar ? b.find((x) => x.p.id === p.id && x.unidad === unidad) : null;
   if (l) l.n += 1; else {
     l = { id: ++E.logId, p, unidad, n: 1 }; b.unshift(l);
-    if (E.pantalla === 'encajar' && (unidad === 'caja' || unidad === 'desarmar') && conLote(p)) l.lote = ''; // se elige en la lista (sugerido: el más antiguo)
+    if (E.pantalla === 'encajar' && (unidad === 'caja' || unidad === 'desarmar') && conLote(p)) l.lote = ''; // encajar: lo elige la Pipa en la lista; desarmar: el más antiguo
   }
   E.ctx.activa = activar ? l.id : null;
   pitido(true); pintarBorrador(); enfocarScan();
 }
 async function guardarBorrador() {
   const op = E.ctx.opBorr; const b = [...E.ctx.borrador].reverse(); if (!b.length) return; // en el orden en que se pistoleó
+  const sinLote = b.filter((l) => l.unidad === 'caja' && 'lote' in l && !l.lote && lotesDisponibles(l.p, 'unidad').length);
+  if (sinLote.length) throw new Error(`Elige el lote de ${[...new Set(sinLote.map((l) => l.p.nombre))].join(', ')}: es el de los frascos que pusiste en la caja.`);
   E.ctx.activa = null;
   const g = $('#btnGuardar'); if (g) { g.disabled = true; g.textContent = '⏳ Guardando…'; }
   // Todas las líneas a la vez (una sola espera); las que fallen quedan en la lista para reintentar
@@ -1082,8 +1100,9 @@ PANTALLAS.encajar = () => {
   const encajables = [...E.productos.values()].filter((p) => p.activo && (p.caja_controlada || p.id === 'pack'));
   const conCaja = encajables.filter((p) => p.caja_controlada);
   app.innerHTML = `<div class="opciones modo" id="modoEnc"><button type="button" data-modo="encajar" class="elegida">📦 Encajar</button><button type="button" data-modo="desarmar">🔓 Desarmar caja</button></div>
-  <p class="nota oculto" id="notaDesarmar">Para sacar frascos de una caja ya armada (un encargo o un pack regalo): pistolea la caja (o elígela en <b>Búsqueda manual</b>) y toca <b>Guardar</b>. La caja se descuenta y sus frascos pasan a sueltos; después regístralos donde vayan (pedido, retiro manual o pack).</p>` + guia('encajar_v6', [
+  <p class="nota oculto" id="notaDesarmar">Para sacar frascos de una caja ya armada (un encargo o un pack regalo): pistolea la caja (o elígela en <b>Búsqueda manual</b>) y toca <b>Guardar</b>. La caja se descuenta y sus frascos pasan a sueltos; después regístralos donde vayan (pedido, retiro manual o pack).</p>` + guia('encajar_v7', [
     'Junta los frascos en su caja y pistolea el <b>código de la caja</b>, no el del frasco. Packs 3 × 300 g: pistolea la cajita.',
+    'En cada caja elige su <b>lote</b>: el de los frascos que pusiste (una caja, un lote).',
     'Cajas sin código (500 g y 1 kg): <b>Búsqueda manual ▾</b>. Cada vez que la eliges suma una caja.',
     'Toca <b>Guardar</b>: suma las cajas y descuenta sus frascos sueltos.',
     'Para sacar frascos de una caja armada, elige <b>Desarmar caja</b> arriba.',
@@ -1254,7 +1273,7 @@ async function desarmarEnPedido() {
   const lista = [...enPedido, ...conCaja.filter((p) => !enPedido.includes(p))];
   const r = await dialogo({ titulo: '🔓 Desarmar una caja', aceptar: 'Desarmar',
     html: `<label>Producto<select class="dz-prod">${lista.map((p) => `<option value="${p.id}">${esc(p.nombre)} · caja de ${p.uds_por_caja}</option>`).join('')}</select></label>
-      <label class="dz-lote-et">Lote de la caja (mira la etiqueta)<select class="dz-lote sel-lote"></select></label>
+      <details class="dz-lote-et lote-plegado"><summary class="chico">Lote de la caja: el más antiguo · <span class="enlace">cambiar</span></summary><select class="dz-lote sel-lote" aria-label="Lote de la caja"></select></details>
       <label>¿Cuántas cajas?<input class="dz-n" type="number" min="1" max="50" value="1" inputmode="numeric"></label>
       <p class="chico">La caja se descuenta del stock y sus frascos pasan a sueltos de ese lote. Después pistolea los frascos que lleva el pedido; los demás quedan sueltos en la bodega.</p>`,
     alAbrir: (d) => {
@@ -1390,8 +1409,9 @@ function loteDeLinea(l, p) {
 function htmlLoteLinea(l) {
   const p = E.productos.get(l.producto_id);
   if (!conLote(p) || l.faltan <= 0 || E.ctx.pedido?.estado !== 'por_retirar') return '';
-  const o = opcionesLote(p, l.unidad === 'caja' ? 'caja' : 'unidad', (E.ctx.loteLinea || {})[l.id]);
-  return `<div class="lote-linea"><span class="chico">Lote</span><select class="sel-lote" data-lote-l="${l.id}" aria-label="Lote de ${esc(l.producto)}">${o.html}</select></div>`;
+  const u = l.unidad === 'caja' ? 'caja' : 'unidad';
+  const o = opcionesLote(p, u, (E.ctx.loteLinea || {})[l.id]);
+  return plegarLote(o, opcionesLote(p, u).valor, `<span class="chico">Lote</span><select class="sel-lote" data-lote-l="${l.id}" aria-label="Lote de ${esc(l.producto)}">${o.html}</select>`);
 }
 function activarLotesLinea(c) {
   c.querySelectorAll('[data-lote-l]').forEach((s) => {
@@ -2162,8 +2182,10 @@ function pintarCarro() {
   d.innerHTML = c.length ? `<table class="tabla compacta">${c.map((l, k) => { const p = E.productos.get(l.producto) || {};
     let lote = ''; // cajita del lote: el de la etiqueta (sugerido: el más antiguo); la caja abierta usa el lote de sus cajas
     if ('lote' in l) {
-      const o = opcionesLote(p, l.unidad === 'caja' || l.desarmar ? 'caja' : 'unidad', l.lote, 1, false); l.lote = o.valor;
-      lote = `<div class="lote-linea"><span class="chico">Lote</span><select class="sel-lote" data-lote-c="${k}" aria-label="Lote de ${esc(p.nombre)}">${o.html}</select>${l.desarmar ? '' : `<button type="button" class="enlace chico" data-otro-c="${k}">+ otro lote</button>`}</div>`;
+      const u = l.unidad === 'caja' || l.desarmar ? 'caja' : 'unidad';
+      const o = opcionesLote(p, u, l.lote, 1, false); l.lote = o.valor;
+      lote = plegarLote(o, opcionesLote(p, u, undefined, 1, false).valor, `<span class="chico">Lote</span><select class="sel-lote" data-lote-c="${k}" aria-label="Lote de ${esc(p.nombre)}">${o.html}</select>`,
+        l.desarmar ? '' : `<button type="button" class="enlace chico" data-otro-c="${k}">+ otro lote</button>`);
     }
     return `<tr><td><i class="punto ${CLASE_VARIEDAD[p.variedad] || ''}"></i>${esc(p.nombre)}${lote}</td>
       <td class="num"><input type="number" min="0" inputmode="numeric" class="cant-carro" data-k="${k}" value="${l.cantidad}" aria-label="Cantidad de ${esc(p.nombre)}"></td>
@@ -3383,7 +3405,7 @@ PANTALLAS.ayuda = () => {
   <section class="tarjeta"><h3>Lotes</h3>
     <p>Cada tambor tiene su <b>número</b> y su <b>mes y año de cosecha</b> (se anotan al registrarlo en <b>Tambores</b>). Con eso la app arma el lote de cada día de envasado: miel (0 Ulmo, 1 Bosque Nativo, 2 Quillay) + número del tambor + día de envasado de ese tambor + mes y año de cosecha. Ejemplo: <b>0152012026</b> = Ulmo, tambor 15, segundo día, cosecha enero 2026.</p>
     <ul><li>En <b>Envasar</b> se ve el <b>lote de hoy</b> de cada tambor en uso: es el de la etiqueta de abajo del frasco. Registra el envasado el mismo día, para que el lote cuadre.</li>
-      <li><b>Cada frasco y cada caja tiene su lote</b>: al envasar, el lote se pone solo. Al encajar, desarmar, armar un pedido, hacer un retiro manual o una devolución, una cajita con flechita muestra los lotes que hay y lo que queda de cada uno; viene elegido el más antiguo y se cambia con un toque. Los packs, el conteo de inventario y lo automático salen del más antiguo. La miel líquida y el pack no llevan lote.</li>
+      <li><b>Cada frasco y cada caja tiene su lote</b>: al envasar, el lote se pone solo. Al encajar, eliges el lote de cada caja (una caja, un lote). Al desarmar, armar un pedido o hacer un retiro manual, la app usa el lote más antiguo, porque en la bodega se saca siempre lo de adelante; si a sabiendas sacas de otro lote, toca <b>cambiar</b>. En una devolución eliges el lote de la etiqueta. Los packs, el conteo de inventario y lo automático salen del más antiguo. La miel líquida y el pack no llevan lote.</li>
       <li>En <b>Stock</b>, «Por lote» muestra lo que queda de cada lote. «Sin lote» es lo que había antes de que la app llevara lotes: sale primero.</li>
       <li>Un lote que la app no conoce (por ejemplo, frascos de antes) se agrega en <b>Configuración</b> → Lotes, y después se le cargan sus frascos con <b>Corregir stock</b>.</li>
       <li>Si un cliente pregunta por la fecha de envasado o de vencimiento, búscalo en el <b>Historial</b> con el número de la etiqueta. Vence 2 años después del envasado.</li>
