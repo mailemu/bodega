@@ -351,7 +351,8 @@ const htmlLote = (lote) => `<span class="lote-num">${esc(lote)}</span>`;
 // ───────── Lotes en el stock (desde el 03-12-2026) ─────────
 // Cada frasco y caja tiene su lote. E.lotes: todos los lotes. E.stockLotes: cuánto hay de cada producto en cada lote
 // (lote null = "sin lote": lo que había antes de los lotes). La miel líquida y el pack no llevan lote.
-// A las funciones se manda p_lote: el número del lote, 'sin' (sin lote) o nada (automático: el más antiguo).
+// A las funciones se manda p_lote: '#<id>' (el número interno del lote, desde el 07-12-2026: dos lotes pueden tener el mismo
+// código de etiqueta), 'sin' (sin lote) o nada (automático: el más antiguo). La base acepta también el código, por lo que quede en la cola.
 const conLote = (p) => !!(p && p.variedad && !p.liquida);
 async function cargarLotes() {
   const [l, s] = await Promise.all([
@@ -365,11 +366,13 @@ const fechaLote = (d) => (d ? new Date(String(d).slice(0, 10) + 'T12:00:00').toL
 // Lo que hay de un producto en cada lote, en frascos sueltos ('unidad') o cajas ('caja'): "sin lote" primero, después del más antiguo al más nuevo
 function lotesDisponibles(p, unidad, disp = true) {
   return (E.stockLotes || []).filter((x) => x.producto_id === p.id)
-    .map((x) => ({ lote: x.lote, dia: x.dia, vence: x.vence, n: unidad === 'caja' ? (disp ? x.disp_cajas : x.cajas) : (disp ? x.disp_sueltas : x.sueltas) }))
+    .map((x) => ({ lote: x.lote, lote_id: x.lote_id, dia: x.dia, vence: x.vence, n: unidad === 'caja' ? (disp ? x.disp_cajas : x.cajas) : (disp ? x.disp_sueltas : x.sueltas) }))
     .filter((x) => x.n > 0)
     .sort((a, b) => (a.lote ? 1 : 0) - (b.lote ? 1 : 0) || String(a.dia).localeCompare(String(b.dia)));
 }
-const valorLote = (x) => x.lote || 'sin';
+const valorLote = (x) => (x.lote_id ? '#' + x.lote_id : 'sin');
+// Si dos lotes tienen el mismo código de etiqueta, se distinguen por la fecha de envasado
+const nombreLoteOpcion = (l, ls) => (!l.lote ? 'Sin lote' : ls.filter((y) => y.lote === l.lote).length > 1 ? `${l.lote} (envasado ${fechaLote(l.dia)})` : l.lote);
 const cuantoLote = (p, unidad, n) => (unidad === 'caja' ? plural(n, 'caja', 'cajas') : p.caja_controlada ? plural(n, 'suelto', 'sueltos') : plural(n, ...unidadDe(p)));
 // El lote que se sugiere: el más antiguo con stock (para encajar, el primero que alcanza para una caja entera)
 function loteSugerido(p, unidad, minimo = 1) {
@@ -386,17 +389,18 @@ function opcionesLote(p, unidad, elegido, minimo = 1, otraUnidad = true) {
   if (!ls.length) return { html: '<option value="">Sin stock por lote</option>', valor: '' };
   const valores = ls.map(valorLote);
   const valor = valores.includes(elegido) ? elegido : (ls.find((l) => l.n >= minimo) ? valorLote(ls.find((l) => l.n >= minimo)) : valores[0]);
-  return { valor, html: ls.map((l) => `<option value="${esc(valorLote(l))}" ${valorLote(l) === valor ? 'selected' : ''}>${esc(l.lote || 'Sin lote')} · ${cuantoLote(p, u, l.n)}</option>`).join('') };
+  return { valor, html: ls.map((l) => `<option value="${esc(valorLote(l))}" ${valorLote(l) === valor ? 'selected' : ''}>${esc(nombreLoteOpcion(l, ls))} · ${cuantoLote(p, u, l.n)}</option>`).join('') };
 }
 // Para devoluciones y correcciones: todos los lotes de esa miel (el más nuevo primero) y "Sin lote"
 function opcionesTodosLotes(p, elegido) {
   const ls = (E.lotes || []).filter((l) => l.variedad === p.variedad).sort((a, b) => String(b.dia).localeCompare(String(a.dia)));
   const conProd = ls.find((l) => (l.detalle || []).some((d) => d.producto === p.id));
-  const valor = elegido !== undefined && elegido !== null ? elegido : conProd ? conProd.lote : 'sin';
-  return { valor, html: ls.map((l) => `<option value="${esc(l.lote)}" ${l.lote === valor ? 'selected' : ''}>${esc(l.lote)} · envasado ${fechaLote(l.dia)}</option>`).join('')
+  const valor = elegido !== undefined && elegido !== null ? elegido : conProd ? '#' + conProd.id : 'sin';
+  return { valor, html: ls.map((l) => `<option value="#${l.id}" ${'#' + l.id === valor ? 'selected' : ''}>${esc(l.lote)} · envasado ${fechaLote(l.dia)}</option>`).join('')
     + `<option value="sin" ${valor === 'sin' ? 'selected' : ''}>Sin lote</option>` };
 }
-const textoLoteElegido = (v) => (!v ? '' : v === 'sin' ? 'sin lote' : `lote ${v}`);
+const codigoLote = (v) => (String(v).startsWith('#') ? ((E.lotes || []).find((l) => '#' + l.id === v) || {}).lote || 'elegido' : v);
+const textoLoteElegido = (v) => (!v ? '' : v === 'sin' ? 'sin lote' : `lote ${codigoLote(v)}`);
 const pLote = (v) => (v ? v : null); // '' = automático
 // Palabra para las unidades sueltas de cada producto
 const unidadDe = (p) => (p.caja_controlada ? ['suelta', 'sueltas'] : p.id === 'pack' ? ['pack', 'packs'] : p.liquida ? ['frasco', 'frascos'] : !p.uds_por_caja ? ['balde', 'baldes'] : ['unidad', 'unidades']);
@@ -2462,7 +2466,7 @@ async function corregirStock(id, s) {
   // "+ agregar lote" suma un lote que la app no tiene (de esa miel, o "Sin lote"). Un lote que ya no está se deja en 0.
   const filaLote = (x, l) => {
     const fijo = l && l.lote !== undefined;
-    const sel = fijo ? `<select class="cs-l sel-lote" disabled><option value="${esc(l.lote || 'sin')}">${esc(l.lote || 'Sin lote')}</option></select>`
+    const sel = fijo ? `<select class="cs-l sel-lote" disabled><option value="${esc(valorLote(l))}">${esc(l.lote ? `${l.lote} (envasado ${fechaLote(l.dia)})` : 'Sin lote')}</option></select>`
       : `<select class="cs-l sel-lote">${opcionesTodosLotes(x).html}</select>`;
     return `<div class="cs-fila">${sel}<input class="cs-lc ${x.caja_controlada ? '' : 'oculto'}" type="number" min="0" inputmode="numeric" value="${fijo ? l.cajas : 0}" aria-label="Cajas">
       <input class="cs-ls" type="number" min="0" inputmode="numeric" value="${fijo ? l.sueltas : 0}" aria-label="Sueltos"></div>`;
