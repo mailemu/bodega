@@ -2594,7 +2594,7 @@ PANTALLAS.tambores = async () => {
   app.innerHTML = guia('tambores_v9', [
     '<b>Registrar tambores</b>: una fila por tambor con número, kilos y cosecha. <b>+ Agregar fila</b> copia la anterior.',
     '<b>Abrir</b>: cuando empiezas a envasar de él.',
-    '<b>Marcar como usado</b>: cuando ya no sacas miel batida. Lo que le queda pasa a los restos para calentar.',
+    '<b>Marcar como usado</b>: cuando ya no sacas miel batida. Te pregunta si echaste lo que quedaba a otro tambor; lo demás pasa a los restos para calentar.',
     '<b>Terminar</b>: cuando quedó vacío.',
     'Si pasas miel de un tambor a otro, toca <b>Eché miel de otro tambor</b>.',
   ]) + `<div id="resT"></div>
@@ -2713,14 +2713,55 @@ async function pintarTambores() {
   const bm = $('#btnMezclaT'); if (bm) bm.onclick = () => encolar(async () => { await mezclarTambores(); await pintarTambores(); });
 }
 
-// Si al abrir un tambor ya hay otros abiertos de la misma miel, pregunta si se terminaron
-async function terminarOtrosAbiertos(otros, v) {
-  if (!otros.length) return;
-  const r = await dialogo({ titulo: `¿Ya no envasas del ${otros.length === 1 ? 'tambor abierto' : 'los tambores abiertos'}?`,
-    html: `<p>Ya ${otros.length === 1 ? 'hay un tambor' : `hay ${otros.length} tambores`} de ${VARIEDADES[v]} abierto${otros.length === 1 ? '' : 's'}: ${otros.map((x) => `<b>${esc(nombreTambor(x))}</b> (quedan ${num(x.kg_restantes)} kg)`).join(', ')}.</p>
-      <p class="chico">Si ya no envasas miel batida de él, pasa a Usados y lo que le quede se suma a los restos para calentar de ${VARIEDADES[v]} (para miel líquida).</p>`,
-    aceptar: otros.length === 1 ? 'Sí, marcar como usado' : 'Sí, marcarlos como usados', cancelar: 'No, siguen abiertos' });
-  if (r.ok) for (const x of otros) await rpc('tambor_cerrar', { p_id: x.id });
+// Si al abrir un tambor ya hay otros abiertos de la misma miel, pregunta por cada uno si se terminó
+// (y, como al marcarlo como usado, si lo que le quedó se echó al tambor nuevo)
+async function terminarOtrosAbiertos(otros, v, nuevo = null) {
+  for (const x of otros) {
+    const destinos = [nuevo, ...otros.filter((y) => y.id !== x.id)].filter(Boolean);
+    await marcarUsado(x, destinos, { titulo: `¿Ya no envasas del tambor ${VARIEDADES[v]} ${nombreTambor(x)}?`, cancelar: 'No, sigue abierto' });
+  }
+}
+
+// Marcar un tambor como usado. En la bodega, el fondo que la manguera no alcanza (~5 kg) muchas veces se echa
+// al tambor siguiente en vez de ir a calentar (Berni, 16-12-2026): se pregunta en el mismo momento.
+// Lo echado sale de los restos para calentar (adonde va lo que le queda al tambor al cerrarlo) y se suma al tambor que lo recibe.
+// Devuelve null si se canceló; si no, { mezcla: número de operación o null, destino, kg }.
+async function marcarUsado(t, destinos, { titulo, cancelar = 'Cancelar' } = {}) {
+  const resto = Math.max(0, Number(t.kg_restantes)); const v = t.variedad; const nombre = `${VARIEDADES[v]} ${nombreTambor(t)}`;
+  titulo = titulo || `¿Marcar el tambor ${nombre} como usado?`;
+  const intro = `<p>Ya no se envasa miel batida de él: pasa a Usados. Según la app le ${resto ? `quedan <b>${num(resto)} kg</b>` : 'queda <b>0 kg</b>'}.</p>`;
+  if (!destinos.length) {
+    const r = await dialogo({ titulo, aceptar: 'Sí, marcar como usado', cancelar,
+      html: intro + `<p class="chico">Lo que le quede se suma a los restos para calentar de ${VARIEDADES[v]} (para miel líquida).</p>` });
+    if (!r.ok) return null;
+    await rpc('tambor_cerrar', { p_id: t.id });
+    return { mezcla: null };
+  }
+  const r = await dialogo({ titulo, aceptar: 'Sí, marcar como usado', cancelar,
+    html: intro + `<p><b>¿Qué hiciste con lo que le quedó?</b></p>
+      ${destinos.map((d, k) => `<label class="radio"><input type="radio" name="dlgResto" value="${d.id}" ${k === 0 ? 'checked' : ''}> Eché parte al tambor <b>${esc(nombreTambor(d))}</b></label>`).join('')}
+      <label class="dlg-kg-resto">Kilos que echaste (aproximados)<input class="dlg-kg" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej.: 5"></label>
+      <label class="radio"><input type="radio" name="dlgResto" value="restos"> Todo queda para calentar</label>
+      <p class="chico">Lo que no echaste a otro tambor queda en los restos para calentar de ${VARIEDADES[v]}.</p>`,
+    alAbrir: (f) => {
+      const kg = f.querySelector('.dlg-kg-resto');
+      const ver = () => kg.classList.toggle('oculto', f.querySelector('input[name="dlgResto"]:checked').value === 'restos');
+      f.querySelectorAll('input[name="dlgResto"]').forEach((i) => { i.onchange = ver; });
+    },
+    alAceptar: (f) => ({ eleccion: f.querySelector('input[name="dlgResto"]:checked').value, kg: f.querySelector('.dlg-kg').value }) });
+  if (!r.ok) return null;
+  let destino = null; let kg = 0;
+  if (r.valor.eleccion !== 'restos') {
+    destino = destinos.find((d) => String(d.id) === r.valor.eleccion);
+    kg = Number(String(r.valor.kg).replace(',', '.'));
+    // Se revisa antes de tocar nada: si falta el dato, el tambor sigue abierto y se puede volver a intentar
+    if (!(kg > 0)) throw new Error(`Escribe cuántos kilos echaste al tambor ${nombreTambor(destino)} (ej.: 5), o elige «Todo queda para calentar». El tambor ${nombreTambor(t)} sigue abierto.`);
+  }
+  await rpc('tambor_cerrar', { p_id: t.id });
+  if (!destino) return { mezcla: null };
+  const m = await rpc('op_mezcla', { p_destino: destino.id, p_origen: null, p_kg: kg, p_de_restos: true });
+  avisosDe(m);
+  return { mezcla: m.operacion, destino, kg };
 }
 
 async function registrarTambores(f, v, tbody) {
@@ -2748,7 +2789,7 @@ async function registrarTambores(f, v, tbody) {
   const res = await Promise.allSettled(filas.map((x) => rpc('tambor_alta', { p_variedad: v, p_kg: x.kg, p_identificacion: x.nombre || null, p_abrir: abrir,
     p_numero: x.numero, p_cosecha_mes: x.mes, p_cosecha_anio: x.anio })));
   const ok = res.filter((r) => r.status === 'fulfilled'); const mal = res.map((r, k) => ({ r, x: filas[k] })).filter((o) => o.r.status === 'rejected');
-  if (abrir && ok.length) { guardar('tambor_' + v, ok[0].value.tambor.id); await terminarOtrosAbiertos(otrosAbiertos, v); }
+  if (abrir && ok.length) { guardar('tambor_' + v, ok[0].value.tambor.id); await terminarOtrosAbiertos(otrosAbiertos, v, ok[0].value.tambor); }
   pitido(!mal.length);
   if (ok.length) aviso(ok.length > 1 ? `${ok.length} tambores de ${VARIEDADES[v]} registrados, cerrados.`
     : `Tambor ${nombreTambor(ok[0].value.tambor)} de ${VARIEDADES[v]} registrado${abrir ? ' y abierto' : ', cerrado'}.`, 'ok');
@@ -2771,17 +2812,20 @@ async function accionTambor(accion, id, lista) {
     // Primero se abre el nuevo; los otros se marcan como usados solo si eso funcionó
     const otros = lista.filter((x) => x.variedad === t.variedad && x.estado === 'abierto' && x.id !== id);
     await rpc('tambor_abrir', { p_id: id }); guardar('tambor_' + t.variedad, id);
-    await terminarOtrosAbiertos(otros, t.variedad);
+    await terminarOtrosAbiertos(otros, t.variedad, t);
     texto = `Tambor ${nombre} abierto.`; deshacer = conDeshacer('tambor_desabrir', `Apertura deshecha: ${nombre} vuelve a Cerrados.`);
   } else if (accion === 'desabrir') {
     if (!(await confirmar('Vuelve a Cerrados (sin usar), como antes de abrirlo.', { titulo: `¿Deshacer la apertura del tambor ${nombre}?`, aceptar: 'Sí, deshacer' }))) return;
     await rpc('tambor_desabrir', { p_id: id }); texto = `${nombre} volvió a Cerrados.`;
   } else if (accion === 'usado') {
-    const resto = Math.max(0, Number(t.kg_restantes));
-    if (!(await confirmar(`Ya no se envasa miel batida de él: pasa a Usados.${resto ? `\nSegún la app le quedan ${num(resto)} kg: se suman a los restos para calentar de ${VARIEDADES[t.variedad]}, para miel líquida.\nSi echas lo que queda a otro tambor, regístralo después en «Eché miel de otro tambor» → «De los restos para calentar».` : ''}`,
-      { titulo: `¿Marcar el tambor ${nombre} como usado?`, aceptar: 'Sí, marcar como usado' }))) return;
-    await rpc('tambor_cerrar', { p_id: id });
-    texto = `Tambor ${nombre} marcado como usado.`; deshacer = conDeshacer('tambor_reabrir', `${nombre} vuelve a estar abierto.`);
+    const destinos = lista.filter((x) => x.variedad === t.variedad && x.estado === 'abierto' && x.id !== id);
+    const r = await marcarUsado(t, destinos); if (!r) return;
+    texto = r.mezcla ? `Tambor ${nombre} marcado como usado; ~${num(r.kg)} kg al tambor ${nombreTambor(r.destino)}.` : `Tambor ${nombre} marcado como usado.`;
+    // Deshacer: primero lo echado al otro tambor (vuelve a los restos) y después se reabre (los restos vuelven a este tambor)
+    deshacer = { texto: 'Deshacer', fn: () => encolar(async () => {
+      if (r.mezcla) await rpc('op_anular', { p_operacion: r.mezcla, p_motivo: `Deshecho al momento por ${E.nombre}` }).catch((e) => { if (e.codigo !== 'YA_ANULADA') throw e; });
+      await rpc('tambor_reabrir', { p_id: id }); pitido(true); aviso(`${nombre} vuelve a estar abierto.`, 'ok'); await pintarTambores();
+    }) };
   } else if (accion === 'terminar') {
     const resto = t.estado === 'abierto' ? Math.max(0, Number(t.kg_restantes)) : 0;
     if (!(await confirmar(`Úsalo cuando ya no vas a sacar nada más de él, ni para miel líquida.${resto ? `\nLos ${num(resto)} kg que le quedan según la app se suman a los restos para calentar de ${VARIEDADES[t.variedad]}.` : ''}`,
