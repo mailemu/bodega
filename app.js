@@ -838,7 +838,7 @@ PANTALLAS.envasar = () => {
   $('#btnMezcla').onclick = () => encolar(mezclarTambores);
   $('#btnLiquida').onclick = () => encolar(envasarLiquida);
   pintarUsos();
-  prepararBorrador({ continuar: 'Continuar envasando', guardar: guardarEnvasado, conPanel: true });
+  prepararBorrador({ continuar: 'Continuar envasando', guardar: guardarEnvasado, conPanel: true, revisar: revisarEnvasado });
   activarPistola(leerEnvasar, async (p) => agregarEnvasado(p, 'suelta'), (p) => !!p.variedad && !p.liquida);
 };
 
@@ -874,8 +874,8 @@ async function envasarLiquida() {
 // ───────── Lista sin guardar (Envasar y Encajar) ─────────
 // Lo pistoleado queda en una lista; recién al tocar Guardar se graba. Si se sale sin guardar, la app avisa.
 const htmlBorrador = () => '<div id="pend"></div><div id="barGuardar"></div><ul id="borr" class="log borrador"></ul>';
-function prepararBorrador({ continuar, guardar, conPanel = false }) {
-  E.ctx.opBorr = { guardar, conPanel };
+function prepararBorrador({ continuar, guardar, conPanel = false, revisar = null }) {
+  E.ctx.opBorr = { guardar, conPanel, revisar };
   E.sinGuardar = () => (E.ctx.borrador || []).length; E.continuar = continuar;
   pintarBorrador();
 }
@@ -945,6 +945,7 @@ async function guardarBorrador() {
   const op = E.ctx.opBorr; const b = [...E.ctx.borrador].reverse(); if (!b.length) return; // en el orden en que se pistoleó
   const sinLote = b.filter((l) => l.unidad === 'caja' && 'lote' in l && !l.lote && lotesDisponibles(l.p, 'unidad').length);
   if (sinLote.length) throw new Error(`Elige el lote de ${[...new Set(sinLote.map((l) => l.p.nombre))].join(', ')}: es el de los frascos que pusiste en la caja.`);
+  if (op.revisar && !(await op.revisar(b))) { enfocarScan(); return; } // la Pipa prefirió revisar la lista antes de guardar
   E.ctx.activa = null;
   const g = $('#btnGuardar'); if (g) { g.disabled = true; g.textContent = '⏳ Guardando…'; }
   // Todas las líneas a la vez (una sola espera); las que fallen quedan en la lista para reintentar
@@ -1004,6 +1005,24 @@ function agregarEnvasado(p, unidad) {
   else agregarAlBorrador(p, 'suelta', { juntar: false, activar: true });
 }
 const guardarEnvasado = (l) => envasar(l.p, l.unidad === 'caja' ? 0 : l.n, l.unidad === 'caja' ? l.n : 0);
+
+// Antes de guardar lo envasado: si algún tambor quedaría con menos de 0 kg, se avisa (16-12-2026).
+// El Ulmo n.º 3 llegó a −24,6 kg sin que nadie lo notara: una cantidad mal escrita o miel de otro tambor sin anotar.
+const kgLinea = (l) => (l.unidad === 'caja' ? l.n * (l.p.uds_por_caja || 0) : l.n) * Number(l.p.gramos || 0) / 1000;
+async function revisarEnvasado(lineas) {
+  const porTambor = new Map();
+  for (const l of lineas) {
+    const t = tamborDe(l.p.variedad); if (!t) continue;
+    porTambor.set(t, (porTambor.get(t) || 0) + kgLinea(l));
+  }
+  const pasados = [...porTambor].map(([t, kg]) => ({ t, kg, queda: Number(t.kg_restantes) - kg })).filter((x) => x.queda < -0.05);
+  if (!pasados.length) return true;
+  const r = await dialogo({ titulo: pasados.length === 1 ? 'El tambor quedaría en negativo' : 'Hay tambores que quedarían en negativo', aceptar: 'Guardar igual', cancelar: 'Revisar la cantidad',
+    html: pasados.map((x) => `<p><b>${VARIEDADES[x.t.variedad]} ${esc(nombreTambor(x.t))}</b>: según la app le quedan ${num(Math.max(0, Number(x.t.kg_restantes)))} kg y en la lista van ${num(x.kg)} kg. Quedaría en <b class="neg">${num(x.queda)} kg</b>.</p>`).join('')
+      + `<p class="chico">Revisa que la cantidad esté bien escrita y que estés envasando del tambor correcto (arriba, en los tambores en uso).
+        Si echaste miel de otro tambor, anótalo primero en <b>«Eché miel de otro tambor»</b> y después guarda.</p>` });
+  return r.ok;
+}
 
 const CLASE_VARIEDAD = { ulmo: 'v-ulmo', bosque_nativo: 'v-bn', quillay: 'v-quillay' };
 // Mini barra con lo que queda del tambor, en el color de la variedad
