@@ -2720,14 +2720,15 @@ async function pintarTambores() {
     return `<div class="usado-datos">${[dato('Peso', `${num(t.kg_iniciales)} kg`), dato('Envasado', `${num(t.kg_envasados)} kg`),
       Math.abs(mz) > 0.001 ? dato(mz > 0 ? 'Recibió de otro tambor' : 'Traspasó a otro tambor', `~${num(Math.abs(mz))} kg`) : '',
       dato('Para calentar', `~${num(calentar(t))} kg`), m !== null && Math.abs(m) >= 0.05 ? dato('Merma', `~${num(m)} kg`) : '',
-      t.cerrado_en ? dato('Marcado como usado', new Date(t.cerrado_en).toLocaleDateString('es-CL')) : ''].filter(Boolean).join('')}</div>
-      <div class="acciones">${t.estado === 'cerrado' ? btn(t, 'terminar', 'Terminar', '') : ''}${btn(t, 'reabrir', 'Reabrir')}${btn(t, 'corregir', 'Corregir')}</div>`;
+      t.cerrado_en ? dato('Marcado como usado', new Date(t.cerrado_en).toLocaleDateString('es-CL')) : ''].filter(Boolean).join('')}</div>`;
   };
-  const tablaUsados = (ts) => `<div class="tabla-scroll"><table class="tabla compacta tamb-tabla usados-tabla"><tr><th>Tambor</th><th>Apicultor</th><th>Miel</th><th></th></tr>
+  // Los botones quedan en la fila, como antes (Berni, 18-12); al tocar el resto de la fila se abren los números
+  const tablaUsados = (ts) => `<div class="tabla-scroll"><table class="tabla compacta tamb-tabla usados-tabla"><tr><th>Tambor</th><th>Apicultor</th><th>Miel</th><th></th><th></th></tr>
     ${ts.map((t) => `<tr class="${CLASE_VARIEDAD[t.variedad]} fila-usado" data-usado="${t.id}" tabindex="0" aria-expanded="false">
         <td><b>${esc(nombreTambor(t))}</b>${t.local && (t.id > 0 || t.identificacion || t.numero) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}${t.estado === 'terminado' ? ' <span class="chico">✔ vacío</span>' : ''}</td>
-        <td>${t.numero && t.identificacion ? esc(t.identificacion) : '<span class="chico">—</span>'}</td><td>${miel(t)}</td><td class="flecha-fila">▸</td></tr>
-      <tr class="detalle-usado oculto" data-detalle="${t.id}"><td colspan="4">${detalleUsado(t)}</td></tr>`).join('')}</table></div>`;
+        <td>${t.numero && t.identificacion ? esc(t.identificacion) : '<span class="chico">—</span>'}</td><td>${miel(t)}</td>
+        <td class="acciones">${t.estado === 'cerrado' ? btn(t, 'terminar', 'Terminar', '') : ''}${btn(t, 'reabrir', 'Reabrir')}${btn(t, 'corregir', 'Corregir')}</td><td class="flecha-fila">▸</td></tr>
+      <tr class="detalle-usado oculto" data-detalle="${t.id}"><td colspan="5">${detalleUsado(t)}</td></tr>`).join('')}</table></div>`;
   $('#usadosT').innerHTML = `${htmlPozoRestos(restos)}<section class="tarjeta"><h3>✔️ Usados <span class="chico">(${usados.length}: ${usados.filter((t) => t.estado === 'terminado').length} terminados)</span></h3>
       ${usados.length ? anios.map((y, k) => { const ts = usados.filter((t) => anio(t) === y);
         return `<details class="anio" ${k === 0 ? 'open' : ''}><summary><b>${y}</b> <span class="chico">· ${plural(ts.length, 'tambor', 'tambores')} · ${num(ts.reduce((a, t) => a + Number(t.kg_envasados), 0))} kg envasados</span></summary>${tablaUsados(ts)}</details>`; }).join('')
@@ -2737,7 +2738,8 @@ async function pintarTambores() {
   app.querySelectorAll('[data-usado]').forEach((tr) => {
     const alternar = () => { const d = app.querySelector(`[data-detalle="${tr.dataset.usado}"]`); const abre = d.classList.contains('oculto');
       d.classList.toggle('oculto', !abre); tr.setAttribute('aria-expanded', String(abre)); tr.querySelector('.flecha-fila').textContent = abre ? '▾' : '▸'; };
-    tr.onclick = alternar; tr.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); alternar(); } };
+    tr.onclick = (ev) => { if (!ev.target.closest('button')) alternar(); }; // los botones de la fila hacen lo suyo, sin abrir el detalle
+    tr.onkeydown = (ev) => { if (ev.target === tr && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); alternar(); } };
   });
   const bm = $('#btnMezclaT'); if (bm) bm.onclick = () => encolar(async () => { await mezclarTambores(); await pintarTambores(); });
 }
@@ -2760,23 +2762,25 @@ async function marcarUsado(t, destinos, { titulo, cancelar = 'Cancelar' } = {}) 
   const resto = Number(t.kg_restantes); const v = t.variedad; const nombre = `${VARIEDADES[v]} ${nombreTambor(t)}`;
   const leerKg = (x) => (String(x).trim() === '' ? null : Number(String(x).replace(',', '.')));
   titulo = titulo || `¿Marcar el tambor ${nombre} como usado?`;
+  // Diálogo como el del 16-12 (Berni lo prefirió, 18-12), con una sola cajita más al final: kilos para calentar (opcional)
+  const intro = `<p>Ya no se envasa miel batida de él: pasa a Usados. Según la app le ${resto > 0.05 ? `quedan <b>${num(resto)} kg</b>` : 'queda <b>0 kg</b>'}.</p>`;
+  const cajaCalentar = `<label>Kilos que quedan para calentar (aproximados)<input class="dlg-cal" type="text" inputmode="decimal" autocomplete="off"></label>`;
   const r = await dialogo({ titulo, aceptar: 'Sí, marcar como usado', cancelar,
-    html: `<p>Ya no se envasa miel batida de él: pasa a Usados. Según la app le ${resto > 0.05 ? `quedan <b>${num(resto)} kg</b>` : 'queda <b>0 kg</b>'}.</p>
-      ${destinos.length ? `<p><b>1. ¿Traspasaste lo que quedaba a otro tambor?</b></p>
-        <label class="radio"><input type="radio" name="dlgTras" value="no" checked> No</label>
-        ${destinos.map((d) => `<label class="radio"><input type="radio" name="dlgTras" value="${d.id}"> Sí, al tambor <b>${esc(nombreTambor(d))}</b></label>`).join('')}
-        <label class="dlg-kg-tras oculto">Kilos que traspasaste (aproximados)<input class="dlg-kg" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej.: 5"></label>` : ''}
-      <p><b>${destinos.length ? '2. ' : ''}¿Cuántos kilos quedan para calentar, más o menos?</b></p>
-      <label class="dlg-calc chico"></label>
-      <input class="dlg-cal" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej.: 8">
-      <p class="chico">Es la miel para hacer líquida: de ahí se descuenta la miel líquida que envases. Si lo dejas en blanco, se usa lo que calcula la app.</p>`,
+    html: intro + (destinos.length ? `<p><b>¿Qué hiciste con lo que le quedó?</b></p>
+      ${destinos.map((d, k) => `<label class="radio"><input type="radio" name="dlgTras" value="${d.id}" ${k === 0 ? 'checked' : ''}> Eché parte al tambor <b>${esc(nombreTambor(d))}</b></label>`).join('')}
+      <label class="dlg-kg-tras">Kilos que echaste (aproximados)<input class="dlg-kg" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej.: 5"></label>
+      <label class="radio"><input type="radio" name="dlgTras" value="no"> Todo queda para calentar</label>
+      ${cajaCalentar}
+      <p class="chico">Lo que no echaste a otro tambor queda en los restos para calentar de ${VARIEDADES[v]}. Si dejas los kilos para calentar en blanco, se usa lo que calcula la app.</p>`
+      : `${cajaCalentar}<p class="chico">Lo que le quede se suma a los restos para calentar de ${VARIEDADES[v]} (para miel líquida). Si lo dejas en blanco, se usa lo que calcula la app.</p>`),
     alAbrir: (f) => {
-      const caja = f.querySelector('.dlg-kg-tras'); const calc = f.querySelector('.dlg-calc');
+      // La cajita de kilos para calentar muestra de fondo lo que calcula la app (le queda − lo que se echó a otro tambor)
+      const caja = f.querySelector('.dlg-kg-tras'); const cal = f.querySelector('.dlg-cal');
       const ver = () => {
         const el = f.querySelector('input[name="dlgTras"]:checked'); const tras = el && el.value !== 'no';
         if (caja) caja.classList.toggle('oculto', !tras);
         const kgT = tras ? (leerKg(f.querySelector('.dlg-kg').value) || 0) : 0;
-        calc.textContent = `Según la app: ~${num(Math.max(0, resto - kgT))} kg${kgT > 0 ? ` (le quedan ${num(Math.max(0, resto))} kg menos ${num(kgT)} kg traspasados)` : ''}.`;
+        cal.placeholder = `~${num(Math.max(0, resto - kgT))} según la app`;
       };
       f.querySelectorAll('input[name="dlgTras"]').forEach((i) => { i.onchange = ver; });
       const kgIn = f.querySelector('.dlg-kg'); if (kgIn) kgIn.oninput = ver;
@@ -2790,7 +2794,7 @@ async function marcarUsado(t, destinos, { titulo, cancelar = 'Cancelar' } = {}) 
   if (r.valor.tras !== 'no') {
     destino = destinos.find((d) => String(d.id) === r.valor.tras);
     kg = leerKg(r.valor.kg);
-    if (!(kg > 0)) throw new Error(`Escribe cuántos kilos traspasaste al tambor ${nombreTambor(destino)} (ej.: 5), o elige «No». El tambor ${nombreTambor(t)} sigue abierto.`);
+    if (!(kg > 0)) throw new Error(`Escribe cuántos kilos echaste al tambor ${nombreTambor(destino)} (ej.: 5), o elige «Todo queda para calentar». El tambor ${nombreTambor(t)} sigue abierto.`);
   }
   let calentar = leerKg(r.valor.cal);
   if (calentar === null) calentar = Math.max(0, Math.round((resto - kg) * 10) / 10);
