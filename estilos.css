@@ -511,3 +511,19 @@ details.plegable[open] > summary { margin-bottom: 10px; }
 .detalle-usado td { background: #f6f8f8; padding: 8px 10px 10px; }
 .usado-datos { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 8px; }
 .detalle-usado .acciones { text-align: left; }
+
+/* Asistente (18-12-2026) */
+.asis-boton { border: 2px solid var(--miel, #B79620); }
+.asis-chat { display: flex; flex-direction: column; gap: .5rem; margin: .75rem 0; max-height: 60vh; overflow-y: auto; }
+.burbuja { padding: .6rem .8rem; border-radius: 12px; max-width: 88%; line-height: 1.4; }
+.asis-txt { white-space: pre-wrap; }
+.burbuja.yo { align-self: flex-end; background: #0D4141; color: #fff; border-bottom-right-radius: 4px; }
+.burbuja.asis { align-self: flex-start; background: #f1f4f5; border-bottom-left-radius: 4px; }
+.burbuja.claude { align-self: flex-start; background: #fbf5e2; border: 1px solid #B79620; }
+.burbuja.accion { align-self: center; background: #eaf5ee; font-size: .92em; max-width: 96%; }
+.burbuja.pensando { color: #6b7b80; font-style: italic; }
+.quien-asis { display: block; font-size: .8em; font-weight: 700; color: #7a6513; margin-bottom: .2rem; }
+.propuesta { margin-top: .5rem; padding: .6rem; background: #fff; border: 1px solid #B9C3C7; border-radius: 8px; white-space: normal; }
+.propuesta ol { margin: .4rem 0 .4rem 1.2rem; padding: 0; }
+.propuesta.rechazada, .propuesta.hecha { opacity: .7; }
+.asis-form textarea { width: 100%; font: inherit; padding: .6rem; border-radius: 8px; border: 1px solid #B9C3C7; box-sizing: border-box; }
