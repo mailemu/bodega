@@ -503,3 +503,11 @@ details.plegable[open] > summary { margin-bottom: 10px; }
 .lote-plegado[open] > summary .enlace { display: none; }
 .log.borrador li.con-lote .lote-plegado { flex-basis: 100%; padding-left: 18px; }
 .falta-lote .sel-lote { border: 2px solid #b3261e; }
+
+/* Tambores usados (18-12-2026): fila corta, el detalle se abre al tocarla */
+.fila-usado { cursor: pointer; }
+.fila-usado:hover td { background: rgba(13, 65, 65, 0.05); }
+.fila-usado .flecha-fila { width: 1.5em; text-align: center; color: #0D4141; }
+.detalle-usado td { background: #f6f8f8; padding: 8px 10px 10px; }
+.usado-datos { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 8px; }
+.detalle-usado .acciones { text-align: left; }

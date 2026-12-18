@@ -2297,7 +2297,7 @@ PANTALLAS.stock = async () => {
       <div><h4>Frascos sueltos envasados</h4>${sueltos ? `<table class="tabla compacta stock-tabla">${sueltos}</table>` : '<p class="nota">No hay frascos sueltos.</p>'}</div>
       <div><h4>Cajas</h4>${cajas ? `<table class="tabla compacta stock-tabla">${cajas}</table>` : '<p class="nota">No hay cajas.</p>'}</div>
     </div></section>
-  ${htmlStockPorLote(s)}
+
   ${conRestos.length || liquidos ? `<section class="tarjeta"><h3>🍯 Miel líquida</h3>
     <div class="dos-col">
       <div><h4>Restos disponibles para calentar</h4>${conRestos.length ? `<table class="tabla compacta stock-tabla">${conRestos.map((r) => `<tr><td><i class="punto ${CLASE_VARIEDAD[r.variedad]}"></i>${VARIEDADES[r.variedad]}</td>
@@ -2312,7 +2312,7 @@ PANTALLAS.stock = async () => {
   <section class="tarjeta"><h3>Tambores</h3>${htmlResumenTambores(t)}<p class="chico">${enlazar('Detalle de cada tambor en <b>Tambores</b>.')}</p></section>`;
   c.querySelectorAll('[data-corregir]').forEach((b) => { b.onclick = () => encolar(() => corregirStock(b.dataset.corregir, s)); });
   c.querySelectorAll('[data-restos]').forEach((b) => { b.onclick = () => encolar(() => corregirRestos(restos.find((r) => r.variedad === b.dataset.restos))); });
-  const pl = $('#stLotes'); if (pl) pl.addEventListener('toggle', () => guardar('stock_lotes', pl.open ? '1' : '0'));
+
 };
 
 // Stock por lote (plegable): de cada producto, lo disponible en cada lote, del más antiguo al más nuevo
@@ -2520,7 +2520,9 @@ async function corregirStock(id, s) {
       <input class="cs-ls" type="number" min="0" inputmode="numeric" value="${fijo ? l.sueltas : 0}" aria-label="Sueltos"></div>`;
   };
   const pintar = () => {
-    const x = s.find((y) => y.id === caja.querySelector('.cs-prod').value); const lotes = conLote(x);
+    // 18-12-2026 (Berni): en Stock no se ven ni se corrigen lotes, solo totales; la base saca de los lotes más antiguos
+    // (op_conteo) y lo que sube queda «sin lote». Los lotes quedan para el historial.
+    const x = s.find((y) => y.id === caja.querySelector('.cs-prod').value); const lotes = false;
     caja.querySelector('.cs-tiene').textContent = `La app tiene en la bodega: ${textoStock(x, x.sueltas, x.cajas)}${x.comp_sueltas || x.comp_cajas ? ' (incluye lo armado en pedidos por retirar)' : ''}${lotes ? '. Escribe lo que hay de cada lote' : ''}.`;
     caja.querySelector('.cs-total').classList.toggle('oculto', lotes);
     caja.querySelector('.cs-lotes').classList.toggle('oculto', !lotes);
@@ -2543,7 +2545,6 @@ async function corregirStock(id, s) {
   caja.querySelector('.cs-prod').onchange = pintar; pintar();
   const r = await pr; if (!r.ok) return;
   const x = s.find((y) => y.id === r.valor.id);
-  if (conLote(x)) return corregirStockLotes(x, r.valor);
   const sueltas = parseInt(r.valor.sueltas, 10); const cajas = x.caja_controlada ? parseInt(r.valor.cajas, 10) : 0;
   if (!(sueltas >= 0) || (x.caja_controlada && !(cajas >= 0))) throw new Error('Escribe cantidades de 0 o más.');
   if (sueltas === x.sueltas && (!x.caja_controlada || cajas === x.cajas)) { aviso('No cambió nada: la cantidad es la misma que tiene la app.'); return; }
@@ -2711,16 +2712,33 @@ async function pintarTambores() {
   // Merma: lo que la app calculaba menos lo que dijo la Pipa (solo desde el 18-12)
   const calentar = (t) => (t.kg_calentar != null ? Number(t.kg_calentar) : Number(t.kg_restos || 0));
   const merma = (t) => (t.kg_calentar != null ? Number(t.kg_restos || 0) - Number(t.kg_calentar) : null);
-  const tablaUsados = (ts) => `<div class="tabla-scroll"><table class="tabla compacta tamb-tabla"><tr><th>Tambor</th><th>Miel</th><th class="num">Peso</th><th class="num">Envasado</th><th class="num" title="Lo que quedó para calentar al marcarlo como usado (lo que dijo la Pipa); se suma a los restos para calentar de su miel">Para calentar</th><th class="num" title="Lo que la app calculaba que le quedaba menos lo que dijo la Pipa: merma o error de cálculo">Merma</th><th></th></tr>
-    ${ts.map((t) => `<tr class="${CLASE_VARIEDAD[t.variedad]}"><td>${nombreCelda(t)}${t.local && (t.id > 0 || t.identificacion || t.numero) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}
-        ${t.estado === 'terminado' ? '<br><span class="chico">✔ Terminado (vacío)</span>' : ''}</td><td>${miel(t)}</td><td class="num">${num(t.kg_iniciales)} kg</td>
-      <td class="num">${num(t.kg_envasados)} kg</td><td class="num">${num(calentar(t))} kg</td><td class="num">${merma(t) === null ? '<span class="chico">—</span>' : `${num(merma(t))} kg`}</td>
-      <td class="acciones">${t.estado === 'cerrado' ? btn(t, 'terminar', 'Terminar', '') : ''}${btn(t, 'reabrir', 'Reabrir')}${btn(t, 'corregir', 'Corregir')}</td></tr>`).join('')}</table></div>`;
+  // Usados (Berni, 18-12-2026): los kilos a la vista alarmaban. La fila muestra solo el tambor, la miel y el apicultor;
+  // al tocarla se abre el detalle (kilos, traspasos y botones).
+  const detalleUsado = (t) => {
+    const mz = Number(t.kg_mezcla || 0); const m = merma(t);
+    const dato = (et, v) => `<span><span class="chico">${et}</span> ${v}</span>`;
+    return `<div class="usado-datos">${[dato('Peso', `${num(t.kg_iniciales)} kg`), dato('Envasado', `${num(t.kg_envasados)} kg`),
+      Math.abs(mz) > 0.001 ? dato(mz > 0 ? 'Recibió de otro tambor' : 'Traspasó a otro tambor', `~${num(Math.abs(mz))} kg`) : '',
+      dato('Para calentar', `~${num(calentar(t))} kg`), m !== null && Math.abs(m) >= 0.05 ? dato('Merma', `~${num(m)} kg`) : '',
+      t.cerrado_en ? dato('Marcado como usado', new Date(t.cerrado_en).toLocaleDateString('es-CL')) : ''].filter(Boolean).join('')}</div>
+      <div class="acciones">${t.estado === 'cerrado' ? btn(t, 'terminar', 'Terminar', '') : ''}${btn(t, 'reabrir', 'Reabrir')}${btn(t, 'corregir', 'Corregir')}</div>`;
+  };
+  const tablaUsados = (ts) => `<div class="tabla-scroll"><table class="tabla compacta tamb-tabla usados-tabla"><tr><th>Tambor</th><th>Apicultor</th><th>Miel</th><th></th></tr>
+    ${ts.map((t) => `<tr class="${CLASE_VARIEDAD[t.variedad]} fila-usado" data-usado="${t.id}" tabindex="0" aria-expanded="false">
+        <td><b>${esc(nombreTambor(t))}</b>${t.local && (t.id > 0 || t.identificacion || t.numero) ? ' <span class="etiqueta pendiente">por subir</span>' : ''}${t.estado === 'terminado' ? ' <span class="chico">✔ vacío</span>' : ''}</td>
+        <td>${t.numero && t.identificacion ? esc(t.identificacion) : '<span class="chico">—</span>'}</td><td>${miel(t)}</td><td class="flecha-fila">▸</td></tr>
+      <tr class="detalle-usado oculto" data-detalle="${t.id}"><td colspan="4">${detalleUsado(t)}</td></tr>`).join('')}</table></div>`;
   $('#usadosT').innerHTML = `${htmlPozoRestos(restos)}<section class="tarjeta"><h3>✔️ Usados <span class="chico">(${usados.length}: ${usados.filter((t) => t.estado === 'terminado').length} terminados)</span></h3>
       ${usados.length ? anios.map((y, k) => { const ts = usados.filter((t) => anio(t) === y);
         return `<details class="anio" ${k === 0 ? 'open' : ''}><summary><b>${y}</b> <span class="chico">· ${plural(ts.length, 'tambor', 'tambores')} · ${num(ts.reduce((a, t) => a + Number(t.kg_envasados), 0))} kg envasados</span></summary>${tablaUsados(ts)}</details>`; }).join('')
       : '<p class="nota">Todavía no hay tambores usados.</p>'}</section>`;
   app.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => encolar(() => accionTambor(b.dataset.accion, Number(b.dataset.t), lista)); });
+  // Tocar cualquier parte de la fila de un usado abre o cierra su detalle
+  app.querySelectorAll('[data-usado]').forEach((tr) => {
+    const alternar = () => { const d = app.querySelector(`[data-detalle="${tr.dataset.usado}"]`); const abre = d.classList.contains('oculto');
+      d.classList.toggle('oculto', !abre); tr.setAttribute('aria-expanded', String(abre)); tr.querySelector('.flecha-fila').textContent = abre ? '▾' : '▸'; };
+    tr.onclick = alternar; tr.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); alternar(); } };
+  });
   const bm = $('#btnMezclaT'); if (bm) bm.onclick = () => encolar(async () => { await mezclarTambores(); await pintarTambores(); });
 }
 
