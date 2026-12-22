@@ -24,7 +24,7 @@ const RUT_CADENA = {
 };
 const TITULOS = { inicio: 'Bodega', envasar: 'Envasar', encajar: 'Encajar', pack: 'Encajar', pedidos: 'Pedidos', preparar: 'Preparar pedido',
   factura: 'Subir factura', pedido: 'Nuevo pedido', stock: 'Stock', tambores: 'Tambores', historial: 'Historial', conteo: 'Conteo de inventario',
-  codigo: 'Registrar código', ayuda: 'Ayuda', config: 'Configuración', retiro: 'Retiro manual', asistente: 'Asistente' };
+  codigo: 'Registrar código', ayuda: 'Ayuda', config: 'Configuración', retiro: 'Retiro manual' };
 
 // Sin tope práctico de cantidad (pedido de Berni, 04-12-2026: la Pipa envasa más de 500 de una vez). 6 dígitos o más es un código de barras.
 const MAX_CANT = 99999;
@@ -688,6 +688,7 @@ function ir(p, ctx = {}, opts = {}) {
 }
 window.addEventListener('popstate', (ev) => {
   if (!E.usuaria) return;
+  if (E.asisHist) { E.asisHist = false; ocultarAsis(); return; } // el «atrás» del celular cierra el asistente
   const s = ev.state || { p: 'inicio', ctx: {} };
   ir(PANTALLAS[s.p] ? s.p : 'inicio', s.ctx || {}, { historial: false, desdeAtras: true });
 });
@@ -709,6 +710,7 @@ function pintarCabecera() {
     ${E.usuaria ? `<div class="quien"><span>${esc(E.nombre)}</span><button class="enlace" id="salir">Salir</button></div>` : ''}`;
   const s = $('#salir');
   if (s) s.onclick = async () => { if (await confirmar('Tendrás que volver a entrar con tu correo.', { titulo: '¿Cerrar sesión en este aparato?', aceptar: 'Cerrar sesión' })) await sb.auth.signOut(); };
+  montarAsis();
   const v = $('#btnVolver');
   if (v) v.onclick = () => { if (anterior) history.back(); else ir('inicio'); };
 }
@@ -790,7 +792,6 @@ PANTALLAS.inicio = async () => {
     <button class="grande" data-ir="encajar"><b>Encajar</b><span>Cajas de 12 y de 10, Pack 3 × 300 g, y desarmar cajas</span></button>
     <button class="grande" data-ir="pedidos"><b>Pedidos <span class="contador oculto" id="nPend"></span></b><span id="subPedidos">Armar los pendientes y marcar retirados</span></button>
     <button class="grande" data-ir="retiro"><b>Retiro manual</b><span>Alguien se llevó algo: se rebaja al tiro del stock</span></button>
-    <button class="grande asis-boton" data-ir="asistente"><b>💬 Asistente <span class="contador oculto" id="nAsis"></span></b><span id="subAsis">¿Algo enredado o no sabes cómo registrarlo? Cuéntamelo y lo dejamos bien</span></button>
   </div>
   <div class="grupo">Cargar pedidos</div>
   <div class="menu">
@@ -811,9 +812,9 @@ PANTALLAS.inicio = async () => {
     sb.from('operaciones').select('id', { count: 'exact', head: true }),
     cargarTambores(),
   ]);
-  // Respuestas de Berni o Claude a lo que quedó en el buzón del asistente, sin ver todavía
-  sb.from('asistente_buzon').select('id', { count: 'exact', head: true }).eq('usuaria', E.usuaria).neq('estado', 'pendiente').is('visto_en', null)
-    .then(({ count }) => { const n = $('#nAsis'); if (n && count) { n.textContent = count; n.classList.remove('oculto'); $('#subAsis').textContent = count === 1 ? 'Tienes una respuesta nueva' : `Tienes ${count} respuestas nuevas`; } }, () => null);
+  // Respuestas de Berni o Claude a lo que quedó en el buzón del asistente, sin ver todavía: número en la burbuja
+  sb.from('asistente_buzon').select('id', { count: 'exact', head: true }).eq('usuaria', E.usuaria).neq('estado', 'pendiente').not('respuesta', 'is', null).is('visto_en', null)
+    .then(({ count }) => { const n = $('#nAsis'); if (n && !asisAbierto()) { n.textContent = count || ''; n.classList.toggle('oculto', !count); $('#asisFab').setAttribute('aria-label', count ? `Abrir el asistente: ${plural(count, 'respuesta nueva', 'respuestas nuevas')}` : 'Abrir el asistente'); } }, () => null);
   const lista = peds.data || [];
   const nPend = lista.filter((x) => !x.completo).length; const nListos = lista.length - nPend;
   const n = $('#nPend'); if (n && nPend) { n.textContent = nPend; n.classList.remove('oculto'); }
@@ -3487,7 +3488,7 @@ async function borrarLoteManual(l) {
 // La Pipa cuenta lo que pasó; la función «asistente» de Supabase (Gemini gratis, Groq de respaldo) revisa la base,
 // pregunta y PROPONE pasos. Aquí se muestran y solo se hacen si ella toca «Sí, hazlo», con las mismas funciones de la app
 // (mismas reglas; la clave de correcciones se pide igual). Lo que no resuelve queda en el buzón: la respuesta de Berni
-// o Claude aparece en esta pantalla. Todo queda guardado (asistente_mensajes) para revisarlo y mejorar el asistente.
+// o Claude aparece en la misma conversación. Todo queda guardado (asistente_mensajes) para revisarlo y mejorar el asistente.
 const ASIS_PERMITIDAS = new Set(['op_envasar', 'op_envasar_liquida', 'op_encajar', 'op_desarmar', 'op_armar_pack', 'op_mezcla', 'tambor_abrir',
   'tambor_desabrir', 'tambor_cerrar', 'tambor_reabrir', 'tambor_terminar', 'tambor_alta', 'op_retiro_manual', 'op_devolucion', 'op_anular',
   'tambor_corregir', 'op_restos_corregir']);
@@ -3503,40 +3504,101 @@ const asisInverso = (f, a, r) => {
 };
 const asis = () => { if (!E.asis) E.asis = { conv: crypto.randomUUID(), mensajes: [], pensando: false }; return E.asis; };
 
-PANTALLAS.asistente = async () => {
-  app.innerHTML = `<section class="tarjeta asis">
-    <p class="nota">Cuéntame qué pasó o qué no sabes cómo registrar, como se lo contarías a Berni. Puedes dictar con el micrófono del teclado. Reviso la app, te pregunto lo que falte y te propongo cómo dejarlo: <b>nada se registra hasta que tú lo confirmes</b>.</p>
-    <div id="asisChat" class="asis-chat" aria-live="polite"></div>
-    <form id="asisForm" class="asis-form">
-      <textarea id="asisTxt" rows="3" placeholder="Ej.: eché lo que quedaba del Ulmo 5 al 20 y después envasé 3 cajas de 300 del 20"></textarea>
-      <div class="fila-botones"><button type="submit" id="asisEnviar">Enviar</button><button type="button" class="sec" id="asisNueva">Empezar de nuevo</button></div>
-    </form></section>`;
-  $('#asisForm').onsubmit = (ev) => { ev.preventDefault(); enviarAsis(); };
-  $('#asisTxt').onkeydown = (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); enviarAsis(); } };
-  $('#asisNueva').onclick = () => { if (asis().pensando) return; E.asis = null; pintarAsis(); $('#asisTxt').focus(); };
-  pintarAsis();
-  await cargarBuzonAsis();
-};
+// Burbuja en la esquina, en todas las pantallas (Berni, 22-12-2026). Vive fuera de #app: la conversación sigue al cambiar de pantalla
+const ASIS_CARA = '<svg viewBox="0 0 32 32" aria-hidden="true"><path class="celda" d="M16 3.5 26.8 9.75v12.5L16 28.5 5.2 22.25V9.75z"/><circle cx="12" cy="14.5" r="1.7"/><circle cx="20" cy="14.5" r="1.7"/><path class="boca" d="M11.8 19c1.1 1.5 2.5 2.2 4.2 2.2s3.1-.7 4.2-2.2"/></svg>';
+const asisIcono = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" class="trazo"><path d="${d}"/></svg>`;
+const asisCelular = () => window.matchMedia('(max-width: 640px)').matches;
+
+function montarAsis() {
+  let w = $('#asisW');
+  if (!E.usuaria || !E.nombre) { if (w) { w.remove(); E.asis = null; E.asisHist = false; document.body.classList.remove('asis-abierto'); } return; }
+  if (!w) {
+    w = document.createElement('div'); w.id = 'asisW';
+    w.innerHTML = `
+      <button type="button" id="asisFab" aria-label="Abrir el asistente" aria-expanded="false" aria-controls="asisPanel">${ASIS_CARA}<span class="asis-punto oculto" id="nAsis"></span></button>
+      <section id="asisPanel" class="oculto" role="dialog" aria-label="Asistente de la bodega">
+        <header class="asis-cab">
+          <span class="asis-cara">${ASIS_CARA}</span>
+          <div class="asis-tit"><b>Asistente</b><span id="asisEstado">Listo para ayudarte</span></div>
+          <button type="button" class="asis-ico" id="asisNueva" aria-label="Empezar una conversación nueva" title="Empezar de nuevo">${asisIcono('M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5')}</button>
+          <button type="button" class="asis-ico" id="asisCerrar" aria-label="Cerrar el asistente" title="Cerrar">${asisIcono('M6 9.5l6 6 6-6')}</button>
+        </header>
+        <div id="asisChat" class="asis-chat" aria-live="polite"></div>
+        <form id="asisForm" class="asis-form">
+          <textarea id="asisTxt" rows="1" aria-label="Mensaje para el asistente" placeholder="Escribe o dicta aquí"></textarea>
+          <button type="submit" id="asisEnviar" aria-label="Enviar">${asisIcono('M12 19V5.5M6 11l6-6 6 6')}</button>
+        </form>
+      </section>`;
+    document.body.appendChild(w);
+    $('#asisFab').onclick = abrirAsis; $('#asisCerrar').onclick = cerrarAsis;
+    $('#asisForm').onsubmit = (ev) => { ev.preventDefault(); enviarAsis(); };
+    const t = $('#asisTxt');
+    t.oninput = () => { altoAsis(); $('#asisEnviar').disabled = asis().pensando || !t.value.trim(); };
+    // Con teclado de computador, Enter envía (Shift + Enter baja de línea). En el celular, Enter baja de línea y se envía con el botón
+    t.onkeydown = (ev) => {
+      if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || !window.matchMedia('(pointer: fine)').matches) return;
+      ev.preventDefault();
+      if (/^\d{8,14}$/.test(t.value.trim())) { t.value = ''; t.oninput(); aviso('Eso fue la pistola: el código no se envió. Cierra el asistente para seguir pistoleando.', 'alerta'); return; }
+      enviarAsis();
+    };
+    $('#asisNueva').onclick = async () => {
+      if (asis().pensando) return;
+      if (asis().mensajes.some((m) => m.propuesta && (m.estado || 'pendiente') === 'pendiente') && !(await confirmar('Hay una propuesta sin responder. No se registra nada.', { titulo: '¿Empezar de nuevo?', aceptar: 'Empezar de nuevo' }))) return;
+      E.asis = null; pintarAsis(); $('#asisTxt').focus();
+    };
+    w.onkeydown = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); cerrarAsis(); } };
+    pintarAsis();
+  }
+}
+function altoAsis() { const t = $('#asisTxt'); if (!t) return; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 132) + 'px'; }
+function abrirAsis() {
+  $('#asisPanel').classList.remove('oculto'); $('#asisFab').setAttribute('aria-expanded', 'true');
+  document.body.classList.add('asis-abierto'); $('#nAsis').classList.add('oculto');
+  // En el celular ocupa toda la pantalla: el botón «atrás» lo cierra en vez de cambiar de pantalla
+  if (asisCelular() && !E.asisHist) { E.asisHist = true; history.pushState({ ...(history.state || {}), asis: true }, '', location.hash); }
+  pintarAsis(); if (!asisCelular()) $('#asisTxt').focus();
+  cargarBuzonAsis();
+}
+function ocultarAsis() {
+  const p = $('#asisPanel'); if (!p) return;
+  p.classList.add('oculto'); $('#asisFab').setAttribute('aria-expanded', 'false'); document.body.classList.remove('asis-abierto');
+  $('#asisFab').focus({ preventScroll: true });
+}
+function cerrarAsis() { if (E.asisHist) history.back(); else ocultarAsis(); }
+const asisAbierto = () => document.body.classList.contains('asis-abierto');
+
+// Los registros traen abreviaturas y el número interno del tambor: aquí se leen como en el resto de la app
+const asisLegible = (t) => String(t || '')
+  .replace(/\btambor (\d+)\b/g, (x, id) => { const k = tamborPorId(Number(id)); return k ? `tambor ${VARIEDADES[k.variedad]} N.º ${k.numero ?? '?'}` : x; })
+  .replace(/([\d.,]+) cj\b/g, (x, n) => `${n} ${n === '1' ? 'caja' : 'cajas'}`).replace(/([\d.,]+) u\b/g, (x, n) => `${n} ${n === '1' ? 'frasco' : 'frascos'}`)
+  .replace(/(N\.º \d+) -(?=[\d.,]+ kg)/g, '$1: -').replace(/(\d) (g|kg|cajas?|frascos?)\b/g, '$1\u00a0$2').replace(/N\.º (\d)/g, 'N.º\u00a0$1');
 
 function pintarAsis() {
   const c = $('#asisChat'); if (!c) return;
-  const s = asis();
-  c.innerHTML = s.mensajes.map((m, i) => {
-    if (m.rol === 'pipa') return `<div class="burbuja yo"><span class="asis-txt">${esc(m.texto)}</span></div>`;
-    if (m.rol === 'accion') return `<div class="burbuja accion">${esc(m.texto)}${m.deshacer && !m.deshecho ? `<div class="fila-botones"><button type="button" class="mini sec" data-asis-deshacer="${i}">Deshacer esto</button></div>` : ''}</div>`;
-    if (m.rol === 'claude') return `<div class="burbuja claude"><span class="quien-asis">Respuesta de Berni${m.resumen ? ` · ${esc(m.resumen)}` : ''}</span>${esc(m.texto)}</div>`;
-    const p = m.propuesta;
-    return `<div class="burbuja asis"><span class="asis-txt">${esc(m.texto)}</span>${m.buzon ? '<span class="chico"> · Quedó anotado para Berni.</span>' : ''}
-      ${p ? `<div class="propuesta ${m.estado || 'pendiente'}"><b>${esc(p.resumen || 'Propuesta')}</b><ol>${p.pasos.map((x) => `<li>${esc(x.explicacion)}${x.clave ? ' 🔒' : ''}</li>`).join('')}</ol>
-        ${(m.estado || 'pendiente') === 'pendiente' ? `<div class="fila-botones"><button type="button" data-asis-si="${i}">Sí, hazlo</button><button type="button" class="sec" data-asis-no="${i}">No, falta algo</button></div>`
-          : `<span class="chico">${m.estado === 'hecha' ? '✔ Hecho' : m.estado === 'fallo' ? 'No se pudo hacer todo (ver abajo)' : 'No se hizo'}</span>`}</div>` : ''}</div>`;
-  }).join('') + (s.pensando ? '<div class="burbuja asis pensando">Revisando…</div>' : '')
-    + (!s.mensajes.length && !s.pensando ? '<p class="chico">Ejemplos: «envasé 40 frascos de 1 kg de bosque pero anoté 30», «el tambor 9 se terminó y lo que quedaba lo eché al 10», «me equivoqué de tambor en lo último que envasé».</p>' : '');
+  const s = asis(); const t = $('#asisTxt');
+  const nombre = E.nombre && E.nombre !== 'Contacto' ? `, ${E.nombre}` : '';
+  const de = (clase, html, cara = ASIS_CARA) => `<div class="asis-fila"><span class="asis-cara chica">${cara}</span><div class="burbuja ${clase}">${html}</div></div>`;
+  c.innerHTML = de('asis', `<span class="asis-txt">Hola${esc(nombre)}. Cuéntame qué pasó en la bodega o qué quieres saber. Yo reviso, te pregunto si falta algo y te muestro cómo quedaría. No registro nada sin tu confirmación.</span>`)
+    + s.mensajes.map((m, i) => {
+      if (m.rol === 'pipa') return m.oculto ? '' : `<div class="burbuja yo"><span class="asis-txt">${esc(m.texto)}</span></div>`;
+      if (m.rol === 'accion') return `<div class="asis-hecho ${m.mal ? 'mal' : ''}"><span class="asis-txt">${esc(asisLegible(m.texto))}</span>${m.deshacer && !m.deshecho ? `<button type="button" class="enlace" data-asis-deshacer="${i}">Deshacer</button>` : ''}</div>`;
+      if (m.rol === 'claude') return de('berni', `<b class="quien-asis">Respuesta de Berni</b>${m.resumen ? `<span class="chico">Sobre: ${esc(m.resumen)}</span>` : ''}<span class="asis-txt">${esc(m.texto)}</span>`, '<span class="cara-berni" aria-hidden="true">B</span>');
+      const p = m.propuesta; const est = m.estado || 'pendiente';
+      if (!p) return de('asis', `<span class="asis-txt">${esc(m.texto)}</span>`);
+      return de('asis con-propuesta', `<span class="asis-txt">${esc(m.texto)}</span>
+        <div class="propuesta ${est}"><b>${esc(p.resumen || 'Propuesta')}</b>
+          <ol>${p.pasos.map((x) => `<li>${esc(asisLegible(x.explicacion))}${x.clave ? ' <span title="Pide la clave de correcciones">🔒</span>' : ''}</li>`).join('')}</ol>
+          ${est === 'pendiente' ? `<div class="asis-botones"><button type="button" data-asis-si="${i}">Sí, hazlo</button><button type="button" class="sec" data-asis-no="${i}">No, falta algo</button></div>`
+          : `<span class="asis-est">${est === 'hecha' ? 'Registrado' : est === 'ejecutando' ? 'Registrando…' : est === 'fallo' ? 'No se pudo hacer todo' : 'No se registró'}</span>`}</div>`);
+    }).join('')
+    + (s.pensando ? de('asis asis-puntos', '<i></i><i></i><i></i><span class="solo-lector">Revisando</span>') : '');
   c.querySelectorAll('[data-asis-si]').forEach((b) => { b.onclick = () => ejecutarPropuestaAsis(Number(b.dataset.asisSi)); });
-  c.querySelectorAll('[data-asis-no]').forEach((b) => { b.onclick = () => { s.mensajes[Number(b.dataset.asisNo)].estado = 'rechazada'; pintarAsis(); const t = $('#asisTxt'); t.placeholder = 'Dime qué falta o qué está mal'; t.focus(); }; });
+  c.querySelectorAll('[data-asis-no]').forEach((b) => { b.onclick = () => { s.mensajes[Number(b.dataset.asisNo)].estado = 'rechazada'; s.mensajes.push({ rol: 'asistente', texto: 'De acuerdo, no registré nada. ¿Qué cambio?' }); pintarAsis(); t.focus(); }; });
   c.querySelectorAll('[data-asis-deshacer]').forEach((b) => { b.onclick = () => deshacerAsis(Number(b.dataset.asisDeshacer)); });
-  const b = $('#asisEnviar'); if (b) b.disabled = s.pensando;
-  c.lastElementChild && c.lastElementChild.scrollIntoView({ block: 'nearest' });
+  $('#asisEnviar').disabled = s.pensando || !t.value.trim();
+  $('#asisEstado').textContent = s.pensando ? 'Revisando la bodega…' : 'Listo para ayudarte';
+  // Se ve el comienzo de lo último que llegó (una propuesta larga se lee desde arriba); lo demás, al final
+  const u = c.lastElementChild; c.scrollTop = u && u.offsetHeight > c.clientHeight ? u.offsetTop - 12 : c.scrollHeight;
 }
 
 async function enviarAsis(textoDado) {
@@ -3546,7 +3608,7 @@ async function enviarAsis(textoDado) {
   if (!navigator.onLine) { aviso('El asistente necesita internet. Escríbelo cuando tengas señal.', 'error'); return; }
   const historial = s.mensajes.map((m) => ({ rol: m.rol, texto: m.rol === 'asistente' && m.propuesta ? `${m.texto}\n[Propuesta: ${m.propuesta.pasos.map((x) => x.explicacion).join('; ')} · ${m.estado || 'pendiente'}]` : m.texto }));
   s.mensajes.forEach((m) => { if (m.propuesta && (m.estado || 'pendiente') === 'pendiente') m.estado = 'rechazada'; }); // una propuesta nueva reemplaza la anterior
-  s.mensajes.push({ rol: 'pipa', texto }); s.pensando = true; if (t && textoDado === undefined) t.value = '';
+  s.mensajes.push({ rol: 'pipa', texto, oculto: textoDado !== undefined }); s.pensando = true; if (t && textoDado === undefined) { t.value = ''; altoAsis(); }
   pintarAsis();
   try {
     const { data, error } = await sb.functions.invoke('asistente', { body: { conversacion: s.conv, mensaje: texto, historial } });
@@ -3578,11 +3640,11 @@ async function ejecutarPropuestaAsis(i) {
   const deshacer = hechos.length && hechos.every((h) => asisInverso(h.funcion, h.argumentos, h.r)) ? hechos : null;
   const texto = falla
     ? `${hechos.length ? `Se hizo: ${hechos.map((h) => h.explicacion).join('; ')}. ` : ''}No se pudo: ${falla.paso}. Motivo: ${falla.error}`
-    : `✔ Listo: ${hechos.map((h) => h.explicacion).join('; ')}.`;
-  s.mensajes.push({ rol: 'accion', texto, deshacer });
+    : `Listo: ${hechos.map((h) => h.explicacion).join('; ')}.`;
+  s.mensajes.push({ rol: 'accion', texto, deshacer, mal: !!falla });
   s.pensando = false; pintarAsis();
   rpcRed('asistente_registrar', { p_conversacion: s.conv, p_texto: texto, p_datos: { hechos, falla } }).catch(() => null);
-  cargarTambores().catch(() => null);
+  refrescarTrasAsis();
   // Si falló, el asistente lo ve y propone cómo seguir
   if (falla) enviarAsis(`(La app no pudo hacer «${falla.paso}»: ${falla.error}. ¿Cómo seguimos?)`);
 }
@@ -3598,9 +3660,14 @@ async function deshacerAsis(i) {
   }
   m.deshecho = !error; s.pensando = false;
   const texto = error ? `No se pudo deshacer todo (${error}). Puedes deshacerlo en Historial.` : 'Deshecho: quedó como estaba antes.';
-  s.mensajes.push({ rol: 'accion', texto }); pintarAsis();
+  s.mensajes.push({ rol: 'accion', texto, mal: !!error }); pintarAsis();
   rpcRed('asistente_registrar', { p_conversacion: s.conv, p_texto: texto, p_datos: { deshacer: m.deshacer.map((h) => h.funcion) } }).catch(() => null);
-  cargarTambores().catch(() => null);
+  refrescarTrasAsis();
+}
+// La pantalla de atrás muestra al tiro lo que registró el asistente (solo las de consulta y sin nada a medio escribir)
+function refrescarTrasAsis() {
+  if (['inicio', 'stock', 'tambores', 'historial'].includes(E.pantalla) && !(E.sinGuardar && E.sinGuardar())) Promise.resolve(PANTALLAS[E.pantalla](E.ctx)).then(activarGuias).catch(() => null);
+  else cargarTambores().catch(() => null);
 }
 
 // Respuestas de Berni o Claude a lo que quedó en el buzón: se muestran arriba de la conversación y quedan vistas
