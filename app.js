@@ -3610,6 +3610,7 @@ async function enviarAsis(textoDado) {
   s.mensajes.forEach((m) => { if (m.propuesta && (m.estado || 'pendiente') === 'pendiente') m.estado = 'rechazada'; }); // una propuesta nueva reemplaza la anterior
   s.mensajes.push({ rol: 'pipa', texto, oculto: textoDado !== undefined }); s.pensando = true; if (t && textoDado === undefined) { t.value = ''; altoAsis(); }
   pintarAsis();
+  const demora = setTimeout(() => { const e = $('#asisEstado'); if (e && s.pensando) e.textContent = 'Está demorando más de lo normal, sigo revisando…'; }, 12000);
   try {
     const { data, error } = await sb.functions.invoke('asistente', { body: { conversacion: s.conv, mensaje: texto, historial } });
     if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch { /* sin detalle */ } throw new Error(m); }
@@ -3617,7 +3618,7 @@ async function enviarAsis(textoDado) {
     s.mensajes.push({ rol: 'asistente', texto: data.respuesta, propuesta: data.propuesta, buzon: data.buzon, modelo: data.modelo });
   } catch (e) {
     s.mensajes.push({ rol: 'asistente', texto: `No pude responder: ${mensaje(e)}. Vuelve a intentarlo en un momento.` });
-  } finally { s.pensando = false; pintarAsis(); }
+  } finally { clearTimeout(demora); s.pensando = false; pintarAsis(); }
 }
 
 async function ejecutarPropuestaAsis(i) {
