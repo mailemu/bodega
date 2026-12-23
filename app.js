@@ -223,7 +223,7 @@ function tamboresConCola(lista) {
       Object.assign(t, { estado: it.fn === 'tambor_terminar' ? 'terminado' : 'cerrado', local: true });
     } else if (it.fn === 'tambor_reabrir' && t) Object.assign(t, { estado: 'abierto', cerrado_en: null, merma_kg: null, kg_restantes: Number(t.kg_restantes) + Number(t.kg_restos || 0), kg_restos: 0, kg_calentar: null, local: true });
     else if (it.fn === 'tambor_corregir' && t) Object.assign(t, { kg_iniciales: Number(a.p_kg), kg_restantes: Number(a.p_kg) - Number(t.kg_envasados) + Number(t.kg_mezcla || 0),
-      identificacion: a.p_identificacion || t.identificacion, numero: a.p_numero ?? t.numero, cosecha_mes: a.p_cosecha_mes ?? t.cosecha_mes, cosecha_anio: a.p_cosecha_anio ?? t.cosecha_anio, local: true });
+      variedad: a.p_variedad || t.variedad, identificacion: a.p_identificacion || t.identificacion, numero: a.p_numero ?? t.numero, cosecha_mes: a.p_cosecha_mes ?? t.cosecha_mes, cosecha_anio: a.p_cosecha_anio ?? t.cosecha_anio, local: true });
     else if (it.fn === 'tambor_anular' && t) ts.splice(ts.indexOf(t), 1);
     else if (it.fn === 'op_envasar' && t) {
       const p = E.productos.get(a.p_producto); const kg = p ? (Number(a.p_sueltas) + Number(a.p_cajas) * (p.uds_por_caja || 0)) * p.gramos / 1000 : 0;
@@ -2890,14 +2890,26 @@ async function accionTambor(accion, id, lista) {
     await rpc('tambor_reabrir', { p_id: id });
   } else if (accion === 'corregir') {
     if (!(await pedirClave(`Corregir el tambor ${nombre}`))) return;
+    // La miel solo se cambia si del tambor no ha salido ni entrado miel (SQL 38): si no, lo envasado quedaría con otra miel y otro lote
+    const usado = Boolean(t.cerrado_en) || Number(t.kg_envasados) !== 0 || Math.abs(Number(t.kg_mezcla || 0)) > 0.001;
     const r = await dialogo({ titulo: `Corregir tambor ${nombre}`, aceptar: 'Guardar',
-      html: `<label>Kilos correctos (los que traía al registrarlo)<input class="dlg-kg" type="text" inputmode="decimal" value="${esc(String(t.kg_iniciales).replace('.', ','))}"></label>
+      alAbrir: (d) => { // al cambiar la miel, propone el número que sigue en esa miel (al volver a la original, el suyo)
+        const sv = d.querySelector('.dlg-var'); const sn = d.querySelector('.dlg-num');
+        sv.onchange = () => {
+          const anio = parseInt(d.querySelector('.dlg-anio').value, 10) || null;
+          sn.value = sv.value === t.variedad ? t.numero || ''
+            : Math.max(0, ...lista.filter((x) => x.variedad === sv.value && x.id !== id && Number(x.cosecha_anio) === anio).map((x) => Number(x.numero) || 0)) + 1;
+        };
+      },
+      html: `<label>Miel<select class="dlg-var" ${usado ? 'disabled' : ''}>${Object.entries(VARIEDADES).map(([v, n]) => `<option value="${v}" ${v === t.variedad ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <p class="chico">${usado ? 'La miel no se puede cambiar porque de este tambor ya se envasó o se mezcló. Si está mal, primero deshaz eso en el Historial.' : 'Si la cambias, la app propone el número que sigue en esa miel. Revísalo antes de guardar.'}</p>
+        <label>Kilos correctos (los que traía al registrarlo)<input class="dlg-kg" type="text" inputmode="decimal" value="${esc(String(t.kg_iniciales).replace('.', ','))}"></label>
         <div class="tres-col"><label>Número<input class="dlg-num" type="number" min="1" max="999" inputmode="numeric" value="${t.numero || ''}"></label>
           <label>Mes de cosecha<select class="dlg-mes"><option value="">—</option>${MESES.map((m, k) => `<option value="${k + 1}" ${Number(t.cosecha_mes) === k + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
           <label>Año de cosecha<input class="dlg-anio" type="number" min="2000" max="2100" inputmode="numeric" value="${t.cosecha_anio || ''}"></label></div>
         <label>Nombre o nota (opcional)<input class="dlg-ident" value="${esc(t.identificacion || '')}"></label>
         <p class="chico">El número y la cosecha forman el lote. Si los cambias, los lotes de lo ya envasado de este tambor cambian también.</p>`,
-      alAceptar: (d) => ({ kg: d.querySelector('.dlg-kg').value, ident: d.querySelector('.dlg-ident').value.trim(),
+      alAceptar: (d) => ({ variedad: d.querySelector('.dlg-var').value, kg: d.querySelector('.dlg-kg').value, ident: d.querySelector('.dlg-ident').value.trim(),
         numero: parseInt(d.querySelector('.dlg-num').value, 10) || null, mes: parseInt(d.querySelector('.dlg-mes').value, 10) || null, anio: parseInt(d.querySelector('.dlg-anio').value, 10) || null }) });
     if (!r.ok) return;
     const kgN = Number(String(r.valor.kg).replace(',', '.'));
@@ -2905,7 +2917,9 @@ async function accionTambor(accion, id, lista) {
     if (r.valor.numero !== null && !(r.valor.numero >= 1 && r.valor.numero <= 999)) throw new Error('El número del tambor va de 1 a 999.');
     if (r.valor.anio !== null && !(r.valor.anio >= 2000 && r.valor.anio <= 2100)) throw new Error('Escribe el año de cosecha (ej.: 2026).');
     if (kgN < Number(t.kg_envasados) && !(await confirmar(`De este tambor ya se envasaron ${num(t.kg_envasados)} kg, más que ${num(kgN)} kg: quedaría en negativo.`, { titulo: '¿Corregir igual?', aceptar: 'Sí, corregir' }))) return;
-    await rpc('tambor_corregir', { p_id: id, p_kg: kgN, p_identificacion: r.valor.ident, p_numero: r.valor.numero, p_cosecha_mes: r.valor.mes, p_cosecha_anio: r.valor.anio });
+    await rpc('tambor_corregir', { p_id: id, p_kg: kgN, p_identificacion: r.valor.ident, p_numero: r.valor.numero, p_cosecha_mes: r.valor.mes, p_cosecha_anio: r.valor.anio,
+      ...(r.valor.variedad !== t.variedad ? { p_variedad: r.valor.variedad } : {}) });
+    if (r.valor.variedad !== t.variedad) texto = `${nombre} ahora es ${VARIEDADES[r.valor.variedad]} N.º ${r.valor.numero ?? t.numero ?? '?'}.`;
   } else if (accion === 'anular') {
     if (!(await pedirClave(`Anular el tambor ${nombre}`))) return;
     if (!(await confirmar('Úsalo si se registró por error (por ejemplo, dos veces). Deja de contar en la bodega.', { titulo: `¿Anular el tambor ${nombre}?`, aceptar: 'Sí, anular' }))) return;
@@ -3704,7 +3718,7 @@ PANTALLAS.ayuda = () => {
     <li>Justo después: toca <b>Deshacer</b> en la línea.</li>
     <li>Más tarde: entra al <b>Historial</b> y toca <b>Deshacer</b> en ese registro.</li>
     <li>Un pedido mal cargado: ábrelo en <b>Pedidos</b> y toca <b>Editar pedido</b> (o <b>Anular</b>). Una factura con la cadena equivocada: <b>Corregir cadena</b>.</li>
-    <li>Un tambor mal anotado: en <b>Tambores</b>, usa <b>Corregir</b> o <b>Anular</b>. Si lo abriste por error, <b>Deshacer apertura</b> en su fila; si lo marcaste como usado o terminado, <b>Reabrir</b>.</li>
+    <li>Un tambor mal anotado: en <b>Tambores</b>, usa <b>Corregir</b> o <b>Anular</b>. Con Corregir también se cambia la miel, si todavía no se ha envasado de él. Si lo abriste por error, <b>Deshacer apertura</b> en su fila; si lo marcaste como usado o terminado, <b>Reabrir</b>.</li>
     <li>Los tambores están <b>cerrados</b> (sin usar, disponibles), <b>abiertos</b> (en uso) o <b>usados</b> (lo que les quedaba pasó a los <b>restos para calentar</b> de su miel, de donde sale la miel líquida). Cuántos cerrados hay de cada miel se ve en Tambores, en Stock y en el menú.</li></ul></section>
   <section class="tarjeta"><h3>Pedidos: cargar, armar y retirar</h3><ol>
     <li><b>Cargar</b>: un pedido de supermercado se carga con <b>Subir factura</b> (lee el XML); los de Mercado Libre, Creado en Chile, Berni o clientes, con <b>Nuevo pedido</b>. Cargar no arma nada: el pedido queda <b>pendiente</b> en <b>Pedidos</b>.</li>
